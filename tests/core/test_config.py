@@ -4,7 +4,9 @@ from pydantic import ValidationError
 from app.core.config import Settings
 
 
-def test_secret_key_is_required():
+def test_secret_key_is_required(monkeypatch):
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
 
