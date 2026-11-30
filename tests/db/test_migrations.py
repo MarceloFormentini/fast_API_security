@@ -1,0 +1,63 @@
+import sqlite3
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+
+from app.core.config import settings
+
+
+@pytest.mark.parametrize("with_legacy_schema", [False, True])
+def test_migrations_create_schema_and_preserve_legacy_user(
+    tmp_path,
+    monkeypatch,
+    with_legacy_schema,
+):
+    database_path = tmp_path / "migration-test.db"
+    if with_legacy_schema:
+        connection = sqlite3.connect(database_path)
+        connection.executescript(
+            """
+            CREATE TABLE users (
+                id INTEGER PRIMARY KEY,
+                username VARCHAR NOT NULL,
+                hashed_password VARCHAR NOT NULL
+            );
+            CREATE UNIQUE INDEX ix_users_username ON users (username);
+            CREATE INDEX ix_users_id ON users (id);
+            CREATE TABLE teams (
+                id INTEGER PRIMARY KEY,
+                code VARCHAR NOT NULL,
+                name VARCHAR NOT NULL
+            );
+            CREATE UNIQUE INDEX ix_teams_code ON teams (code);
+            CREATE INDEX ix_teams_id ON teams (id);
+            INSERT INTO users (username, hashed_password)
+            VALUES ('legacy_user', 'existing-hash');
+            """
+        )
+        connection.commit()
+        connection.close()
+
+    monkeypatch.setattr(
+        settings,
+        "SQLALCHEMY_DATABASE_URL",
+        f"sqlite:///{database_path.as_posix()}",
+    )
+    config = Config(str(Path(__file__).parents[2] / "alembic.ini"))
+    command.upgrade(config, "head")
+
+    connection = sqlite3.connect(database_path)
+    user_columns = {
+        row[1] for row in connection.execute("PRAGMA table_info(users)").fetchall()
+    }
+    assert {"username", "hashed_password", "is_active"} <= user_columns
+    active_users = connection.execute(
+        "SELECT username, hashed_password, is_active FROM users"
+    ).fetchall()
+    if with_legacy_schema:
+        assert active_users == [("legacy_user", "existing-hash", 1)]
+    else:
+        assert active_users == []
+    connection.close()

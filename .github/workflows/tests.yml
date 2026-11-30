@@ -1,0 +1,81 @@
+name: Tests and coverage
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }} tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    env:
+      SECRET_KEY: "github-actions-test-secret-key-at-least-32-bytes"
+      ACCESS_TOKEN_EXPIRE_MINUTES: "30"
+      SQLALCHEMY_DATABASE_URL: "sqlite:///./ci-test.db"
+      ENVIRONMENT: "test"
+      ALLOW_PUBLIC_REGISTRATION: "false"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Run tests and measure coverage
+        run: |
+          python -m pytest \
+            --cov=app \
+            --cov-report=term-missing:skip-covered \
+            --cov-report=xml:coverage.xml \
+            --cov-report=html:htmlcov \
+            --cov-fail-under=95
+
+      - name: Add coverage summary
+        if: always()
+        run: |
+          if [ -f coverage.xml ]; then
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse("coverage.xml").getroot()
+          line_rate = float(root.attrib["line-rate"]) * 100
+          branch_rate = float(root.attrib.get("branch-rate", "0")) * 100
+          print("## Test coverage")
+          print(f"- Line coverage: **{line_rate:.1f}%**")
+          print(f"- Branch coverage: **{branch_rate:.1f}%**")
+          print("- Required total coverage: **95%**")
+          PY
+          else
+            echo "## Test coverage" >> "$GITHUB_STEP_SUMMARY"
+            echo "Coverage report was not generated." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload HTML and XML coverage reports
+        if: always() && matrix.python-version == '3.13'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            htmlcov/
+            coverage.xml
+          if-no-files-found: warn
+          retention-days: 14

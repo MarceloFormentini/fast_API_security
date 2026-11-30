@@ -1,0 +1,159 @@
+from datetime import datetime, timedelta, timezone
+
+import jwt
+
+from app.core.config import settings
+from app.models.user import User
+
+
+def test_registration_can_be_disabled(client):
+    settings.ALLOW_PUBLIC_REGISTRATION = False
+
+    response = client.post(
+        "/register",
+        json={"username": "closed_user", "password": "a-strong-test-password"},
+    )
+
+    assert response.status_code == 403
+
+
+def test_registration_normalizes_username_and_hides_password_hash(client):
+    response = client.post(
+        "/register",
+        json={"username": "New_User", "password": "a-strong-test-password"},
+    )
+
+    assert response.status_code == 201
+    assert response.json() == {"id": 1, "username": "new_user"}
+    assert "hashed_password" not in response.json()
+
+
+def test_registration_rejects_invalid_username_and_short_password(client):
+    invalid_username = client.post(
+        "/register",
+        json={"username": "not a valid name", "password": "a-strong-test-password"},
+    )
+    short_password = client.post(
+        "/register",
+        json={"username": "valid_user", "password": "short"},
+    )
+
+    assert invalid_username.status_code == 422
+    assert short_password.status_code == 422
+
+
+def test_registration_rejects_password_over_bcrypt_byte_limit(client):
+    response = client.post(
+        "/register",
+        json={"username": "long_password", "password": "é" * 37},
+    )
+
+    assert response.status_code == 422
+
+
+def test_duplicate_usernames_are_case_insensitive_conflicts(client):
+    assert client.post(
+        "/register",
+        json={"username": "Case_User", "password": "a-strong-test-password"},
+    ).status_code == 201
+
+    response = client.post(
+        "/register",
+        json={"username": "case_user", "password": "another-strong-password"},
+    )
+
+    assert response.status_code == 409
+
+
+def test_login_returns_signed_token_with_required_claims(client):
+    assert client.post(
+        "/register",
+        json={"username": "token_user", "password": "a-strong-test-password"},
+    ).status_code == 201
+
+    response = client.post(
+        "/login",
+        data={"username": "token_user", "password": "a-strong-test-password"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["token_type"] == "bearer"
+    payload = jwt.decode(
+        response.json()["access_token"],
+        settings.SECRET_KEY.get_secret_value(),
+        algorithms=["HS256"],
+        issuer=settings.JWT_ISSUER,
+        options={"require": ["exp", "iat", "iss", "sub"]},
+    )
+    assert payload["sub"] == "1"
+
+
+def test_login_has_same_error_for_unknown_user_and_wrong_password(client):
+    unknown_user = client.post(
+        "/login",
+        data={"username": "missing_user", "password": "a-strong-test-password"},
+    )
+    assert client.post(
+        "/register",
+        json={"username": "known_user", "password": "a-strong-test-password"},
+    ).status_code == 201
+    wrong_password = client.post(
+        "/login",
+        data={"username": "known_user", "password": "a-different-test-password"},
+    )
+
+    assert unknown_user.status_code == wrong_password.status_code == 401
+    assert unknown_user.json() == wrong_password.json()
+
+
+def test_team_access_rejects_malformed_and_expired_tokens(client):
+    malformed = client.get(
+        "/teams",
+        headers={"Authorization": "Bearer not-a-valid-token"},
+    )
+    expired_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    expired_token = jwt.encode(
+        {
+            "sub": "1",
+            "iss": settings.JWT_ISSUER,
+            "iat": expired_at - timedelta(minutes=1),
+            "exp": expired_at,
+        },
+        settings.SECRET_KEY.get_secret_value(),
+        algorithm="HS256",
+    )
+    expired = client.get(
+        "/teams",
+        headers={"Authorization": f"Bearer {expired_token}"},
+    )
+
+    assert malformed.status_code == expired.status_code == 401
+
+
+def test_deactivated_user_cannot_use_existing_token(
+    client,
+    db_session_factory,
+    auth_headers,
+):
+    with db_session_factory() as db:
+        user = db.query(User).filter(User.username == "test_user").one()
+        user.is_active = False
+        db.commit()
+
+    assert client.get("/teams", headers=auth_headers).status_code == 401
+
+
+def test_login_rate_limit_returns_retry_after(client):
+    for _ in range(10):
+        response = client.post(
+            "/login",
+            data={"username": "locked_user", "password": "invalid"},
+        )
+        assert response.status_code == 401
+
+    limited = client.post(
+        "/login",
+        data={"username": "locked_user", "password": "invalid"},
+    )
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0

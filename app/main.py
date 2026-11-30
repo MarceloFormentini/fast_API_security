@@ -1,17 +1,35 @@
-from fastapi import FastAPI
-from fastapi import Request
-from .controllers import router
-# from .config import settings
+from fastapi import FastAPI, Request
 
-app = FastAPI()
-app.include_router(router)
+from app.api.router import api_router
+from app.core.config import settings
 
-# Middleware para headers de segurança
+docs_url = None if settings.is_production else "/docs"
+redoc_url = None if settings.is_production else "/redoc"
+openapi_url = None if settings.is_production else "/openapi.json"
+
+app = FastAPI(
+    title="FastAPI Authentication API",
+    docs_url=docs_url,
+    redoc_url=redoc_url,
+    openapi_url=openapi_url,
+)
+app.include_router(api_router)
+
+
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
-    response.headers["Content-Security-Policy"] = "default-src 'self'"
-    response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = (
+        "camera=(), microphone=(), geolocation=()"
+    )
+
+    docs_path = request.url.path.startswith(("/docs", "/redoc"))
+    if not docs_path and request.url.path != "/openapi.json":
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+        )
+
     return response

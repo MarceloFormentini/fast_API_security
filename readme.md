@@ -1,279 +1,133 @@
-# API com FastAPI
+# API de autenticação com FastAPI
 
-Este projeto demonstra uma aplicação simples em FastAPI seguindo padrões **MVC**, **Clean Code** e princípios **SOLID**, com:
+[![Testes e cobertura](https://github.com/MarceloFormentini/fast_API_security/actions/workflows/tests.yml/badge.svg)](https://github.com/MarceloFormentini/fast_API_security/actions/workflows/tests.yml)
+![Meta de cobertura: 95%](https://img.shields.io/badge/cobertura-m%C3%ADnima%2095%25-blue)
 
-* Autenticação via JWT (endpoints de cadastro e login de usuário)
-* CRUD básico de **Time** (código e nome)
-* Banco SQLite gerado automaticamente
-* Configurações via arquivo **.env**
----
-## Ataques e contramedidas implementadas na aplicação para elevar a segurança além do **JWT**.
+API de exemplo com cadastro opcional de usuários, login por formulário OAuth2, tokens JWT Bearer e rotas protegidas para gerenciamento de times. O projeto é uma base de aprendizado; a limitação de requisições local não deve ser usada como controle distribuído em produção.
 
-**1. Sidejacking e Fingerprint**
+## Organização
 
-- **1.1. - Sidejacking** (ou session hijacking) ocorre quando um atacante intercepta o token de sessão (por exemplo, um cookie ou JWT) em trânsito e o reutiliza para tomar conta da sessão do usuário. Para mitigar:
-
-   - Transporte Seguro (TLS/HTTPS)
-     - Toda a comunicação deve obrigatoriamente usar HTTPS com HSTS habilitado.
-     - Configure o servidor (nginx/uvicorn) para recusar qualquer conexão HTTP.
-
-   - Cookies Secure e HttpOnly
-     - Se você estiver guardando o JWT em cookie, marque-o como Secure (só é enviado via HTTPS) e HttpOnly (não acessível via JavaScript).
-
-- **1.2. - Fingerprinting**, ou impressão digital, refere-se a um método de identificação digital, seja de usuários online, dispositivos, ou até mesmo de conteúdo. Em termos gerais, "fingerprinting" envolve a coleta e análise de informações únicas sobre um alvo para criá-lo um perfil digital distintivo, similar a uma impressão digital humana.
-   - Gere um fingerprint (hash) baseado em características de cada requisição (por ex. `User-Agent`, `IP`, `Accept-Language`) e inclua-o dentro do JWT ou em um campo associado no servidor (cache/DB).
-   - A cada requisição protegida, calcule o fingerprint e compare com o que está no token. Se divergir, invalide o token.
-   - Na hora de emitir o JWT, inclua `fp`.
-
-**2. CSRF e Double Submit Cookie**
-
-Quando seu JWT fica armazenado em cookie, seus endpoints de escrita (POST/PUT/DELETE) podem ficar vulneráveis a CSRF. Dois padrões comuns:
-
-- **2.1 Token Único (Stateful)**
-  - No login, crie um token CSRF aleatório e armazene-o no servidor (Redis ou DB) associado à sessão.
-  - Envie o CSRF-token ao cliente num cookie não `HttpOnly`.
-  - Nas requisições, o cliente lê esse cookie e o envia de volta num header (ex: `X-CSRF-Token`).
-  - No servidor, compare com o valor armazenado. Se bater, prossiga.
-
-- **2.2 Double Submit Cookie (Stateless)**
-  - No login:
-    - Gere um valor criptograficamente seguro csrf_token e assine-o (HMAC).
-    - Envie-o ao cliente em dois lugares:
-      - **Cookie**: `Set-Cookie: csrf_token=<token>; secure; samesite=strict`
-      - **Resposta JSON**: `{ "csrf_token": "<token>" }`
-
-  - Em cada requisição mutante (POST/PUT/DELETE):
-    - Cliente inclui o cookie automaticamente.
-	- Cliente também envia o mesmo token no header, e.g. X-CSRF-Token.
-
-  - No servidor:
-    - Leia o cookie e o header.
-	- Verifique se batem e se a assinatura é válida (para evitar que o atacante forge um token).
-	- Em seguida, aplique esse `verify_csrf` como dependência nos endpoints sensíveis.
-
-**3. Cross-Site Scripting (XSS) e evitar localStorage para JWTs**
-- **3.1 Riscos de XSS**
-  - Se o atacante injetar um script malicioso, ele pode ler tudo que estiver acessível via JavaScript no seu domínio.
-  - Se você guardar o JWT em localStorage ou em sessionStorage, esse script poderá exfiltrar o token e realizar ações autenticadas.
-
-- **3.2 Boas práticas contra XSS**
-  - Escapar todas as saídas
-	- Se usar templates (Jinja2, etc.), mantenha o autoescape ativo.
-	- Nunca concatene strings de usuário sem sanitização.
-  - Content Security Policy (CSP)
-	- Defina no header resposta algo como:
-	```
-	Content-Security-Policy: default-src 'self'; script-src 'self';
-	```
-	- Isso bloqueia scripts externos e inline.
-  - Sanitização de Inputs
-	- Para campos rich-text (HTML), use bibliotecas como Bleach para remover tags perigosas.
-  - Armazenamento de Tokens
-	- **NUNCA** use `localStorage` ou `sessionStorage` para armazenar JWTs de acesso.
-	- Prefira cookies marcados `HttpOnly` e `Secure`.
----
-
-## Índice
-
-1. [Estrutura do Projeto](#estrutura-do-projeto)
-2. [Dependências](#dependências)
-3. [Configuração de Variáveis de Ambiente (.env)](#configuração-de-variáveis-de-ambiente-env)
-4. [Geração do Banco SQLite](#geração-do-banco-sqlite)
-5. [Instalação e Execução](#instalação-e-execução)
-6. [Endpoints e Testes com Postman](#endpoints-e-testes-com-postman)
-7. [Padrões Aplicados](#padrões-aplicados)
-8. [Checklist de Boas Práticas](#checklist-de-boas-práticas)
-
----
-
-## Estrutura do Projeto
-
-```
+```text
 app/
-├── __init__.py
-├── main.py           # Inicialização da aplicação
-├── config.py         # Carrega .env e Settings
-├── database.py       # Engine, SessionLocal, Base
-├── models.py         # ORM: User, Team
-├── schemas.py        # Pydantic: UserCreate, UserRead, TeamCreate, TeamRead, Token
-├── repositories.py   # Interfaces (IUserRepository, ITeamRepository) e implementações
-├── services.py       # Lógica de negócio (AuthService, TeamService)
-└── controllers.py    # Rotas, injeção de dependências e criação de tabelas
-
-.env                   # Variáveis de ambiente (SECRET_KEY, DB_URL, etc.)
-requirements.txt       # Dependências do projeto
-README.md              # Este arquivo de documentação
+├── api/
+│   ├── dependencies.py
+│   ├── router.py
+│   └── routes/
+├── core/                 # Configuração, JWT, hashing e rate limit
+├── db/                   # Engine e sessões SQLAlchemy
+├── models/               # Modelos ORM
+├── repositories/         # Consultas e persistência
+├── schemas/              # Validação e formatos de entrada/saída
+├── services/             # Regras de autenticação e negócio
+└── main.py
+alembic/                  # Migrações versionadas do banco
+tests/
+├── api/routes/           # Testes de endpoints e dependências HTTP
+├── core/                 # Configuração, segurança e rate limiting
+├── db/                   # Sessões e migrações
+├── repositories/         # Persistência
+├── schemas/              # Validação de entrada e saída
+└── services/             # Regras de negócio
 ```
 
----
+## Requisitos e configuração
 
-## Dependências
+Use Python 3.10 ou superior. Crie um ambiente virtual e instale as dependências:
 
-```bash
-pip install -r requirements.txt
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+Copy-Item .env.example .env
 ```
 
-- `fastapi + uvicorn[standard]`: framework web e servidor ASGI
-- `sqlalchemy`: ORM
-- `pydantic`: validação de dados (já vem com FastAPI)
-- `passlib[bcrypt]`: hash de senhas
-- `pyjwt`: geração/verificação de JWT
-- `python-dotenv` (opcional): carregar .env com configurações
-- `alembic` (opcional): versionamento de esquema do banco
-- `python-multipart`: parse de formulários multipart/form-data (usado pelo `OAuth2PasswordRequestForm`)
+Gere uma chave secreta aleatória e configure-a em `.env`:
 
----
-
-## Configuração de Variáveis de Ambiente (.env)
-
-Crie um arquivo `.env` na raiz do projeto:
-
-```ini
-# .env
-SECRET_KEY=uma_chave_supersecreta
-ACCESS_TOKEN_EXPIRE_MINUTES=120
-SQLALCHEMY_DATABASE_URL=sqlite:///./test.db
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-### Carregando no `config.py`
+Cole o resultado no campo `SECRET_KEY`. A aplicação recusa chaves ausentes ou com menos de 32 bytes. Não versione `.env` nem compartilhe a chave.
 
-```python
-from dotenv import load_dotenv
-from pydantic import BaseSettings
-import os
+Configurações disponíveis:
 
-load_dotenv()
+| Variável | Padrão | Finalidade |
+|---|---|---|
+| `SECRET_KEY` | Obrigatória | Assinatura dos JWTs |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Validade do token, máximo de 24 horas |
+| `SQLALCHEMY_DATABASE_URL` | `sqlite:///./test.db` | Banco de dados |
+| `JWT_ISSUER` | `fast-api-security` | Emissor validado nos tokens |
+| `ENVIRONMENT` | `development` | Em `production`, desabilita a documentação |
+| `ALLOW_PUBLIC_REGISTRATION` | `false` | Habilita ou não o cadastro público |
 
-class Settings(BaseSettings):
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "changeme123")
-    ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
-    SQLALCHEMY_DATABASE_URL: str = os.getenv(
-        "SQLALCHEMY_DATABASE_URL", "sqlite:///./test.db"
-    )
+O cadastro público está desligado por padrão. Habilite-o apenas se esse for o fluxo esperado; em produção, prefira criação de contas por convite ou por uma operação administrativa autenticada.
 
-settings = Settings()
+## Banco de dados
+
+As tabelas não são criadas durante a importação da aplicação. Aplique as migrações:
+
+```powershell
+alembic upgrade head
 ```
 
----
+A migração inicial adota tabelas preexistentes quando presentes, preservando dados; a migração seguinte adiciona o estado ativo à conta. Para novos campos ou tabelas, crie e revise uma migração Alembic antes de aplicá-la.
 
-## Geração do Banco SQLite
+## Executar e testar
 
-1. A URL `sqlite:///./test.db` indica ao SQLAlchemy usar SQLite e criar (ou abrir) o arquivo `test.db` no diretório raiz.
-2. Em `database.py`, configura-se:
+```powershell
+uvicorn app.main:app --reload
+python -m pytest --cov=app --cov-report=term-missing:skip-covered --cov-fail-under=95
+```
 
-   ```python
-   engine = create_engine(
-       settings.SQLALCHEMY_DATABASE_URL,
-       connect_args={"check_same_thread": False}
-   )
-   SessionLocal = sessionmaker(...)
-   Base = declarative_base()
-   ```
-3. Na execução da aplicação (`controllers.py` ou `main.py`):
+Em desenvolvimento, a documentação fica em `/docs` e `/redoc`. Os testes usam um banco SQLite isolado em memória. Para gerar também o relatório HTML:
 
-   ```python
-   from .database import engine, Base
-   from .models import User, Team
-   Base.metadata.create_all(bind=engine)
-   ```
+```powershell
+python -m pytest --cov=app --cov-report=term-missing --cov-report=html --cov-report=xml --cov-fail-under=95
+```
 
-   * Se `test.db` não existir, será criado.
-   * As tabelas `users` e `teams` serão materializadas.
+Abra `htmlcov/index.html` para navegar pela cobertura linha a linha.
 
----
+## CI e indicadores de cobertura
 
-## Instalação e Execução
+O GitHub Actions em `.github/workflows/tests.yml` executa a suíte em Python 3.10, 3.11, 3.12 e 3.13 a cada `push` (commits enviados ao GitHub), em pull requests e por execução manual. O pipeline falha se a cobertura total (linhas e branches) de `app/` ficar abaixo de **95%**. As opções de testes e cobertura estão em `pyproject.toml`.
 
-1. **Virtualenv**:
+Cada execução publica no resumo do workflow os percentuais de linhas e branches cobertos. O relatório HTML e o `coverage.xml` ficam disponíveis como artefato para download por 14 dias. O badge no topo indica o estado mais recente do pipeline; a porcentagem exata aparece no resumo e no relatório de cada execução.
 
-   ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate  # Linux/Mac
-   .venv\Scripts\activate   # Windows
-   ```
-2. **Instale as dependências**:
+## Endpoints
 
-   ```bash
-   pip install -r requirements.txt
-   ```
-3. **Execute o servidor**:
+### Criar usuário
 
-   ```bash
-   uvicorn app.main:app --reload
-   ```
-4. **Acesse**:
+`POST /register` (somente quando `ALLOW_PUBLIC_REGISTRATION=true`):
 
-   * Swagger UI: `http://127.0.0.1:8000/docs`
-   * Redoc:        `http://127.0.0.1:8000/redoc`
+```json
+{
+  "username": "joao",
+  "password": "uma-senha-longa-e-unica"
+}
+```
 
----
+O nome de usuário é normalizado para minúsculas e aceita de 3 a 50 caracteres ASCII alfanuméricos, ponto, hífen e sublinhado. A senha exige ao menos 12 caracteres e está limitada a 72 bytes UTF-8 pelo bcrypt. As respostas nunca incluem o hash da senha.
 
-## Endpoints e Testes com Postman
+### Login
 
-1. **Registro** (`POST /register`)
+`POST /login` com dados `application/x-www-form-urlencoded` (`username` e `password`). A resposta contém um token assinado com `sub`, `iss`, `iat` e `exp`.
 
-   * Body JSON:
+### Rotas de times
 
-     ```json
-     { "username": "joao", "password": "senha123" }
-     ```
-   * Resposta: `{ "id": 1, "username": "joao" }`
+`POST /teams` e `GET /teams` exigem:
 
-2. **Login** (`POST /login`)
+```text
+Authorization: Bearer <access_token>
+```
 
-   * Form data x-www-form-urlencoded:
+As requisições autenticadas consultam novamente o usuário no banco; contas inativas ou removidas deixam de aceitar tokens existentes.
 
-     ```text
-     username=joao
-     password=senha123
-     ```
-   * Resposta: `{ "access_token": "<JWT>", "token_type": "bearer" }`
+## Controles de segurança e limites conhecidos
 
-3. **Criar Time** (`POST /teams`)
-
-   * Header `Authorization: Bearer <JWT>`
-   * Body JSON:
-
-     ```json
-     { "code": "FLA", "name": "Flamengo" }
-     ```
-   * Resposta: `{ "id": 1, "code": "FLA", "name": "Flamengo" }`
-
-4. **Listar Times** (`GET /teams`)
-
-   * Header `Authorization: Bearer <JWT>`
-   * Resposta: `[{ "id": 1, "code": "FLA", "name": "Flamengo" }]`
-
-> **Dica**: No Postman, armazene o token em uma *environment variable* e utilize `{{token}}` nos headers.
-
----
-
-## Padrões Aplicados
-
-* **MVC**:
-
-  * *Model*: `models.py` (SQLAlchemy) + `schemas.py` (Pydantic)
-  * *View/Controller*: `controllers.py` (rotas FastAPI)
-  * *Service*: `services.py` (regras de negócio)
-* **Clean Code**: nomes claros, responsabilidades isoladas, modularização
-* **SOLID**:
-
-  * Single Responsibility: cada classe faz uma coisa
-  * Open/Closed: extensível sem modificações diretas
-  * Liskov Substitution: repositórios seguem interfaces
-  * Interface Segregation: separação de contratos
-  * Dependency Inversion: serviços dependem de abstrações
-
----
-
-## Checklist de Boas Práticas
-
-* ✅ **HTTPS/HSTS** em produção
-* ✅ **Cookies HttpOnly/Secure** (se usar cookies)
-* ✅ **CORS** restrito
-* ✅ **Rate Limiting** em endpoints sensíveis
-* ✅ **Headers de Segurança** (CSP, X-Frame, X-Content-Type)
-* ✅ **Logs e Monitoramento** de falhas de autenticação e CSRF
-
----
+- Senhas usam bcrypt com fator de custo 12. O algoritmo limita a entrada a 72 bytes, restrição validada antes do hashing.
+- JWTs aceitam somente HS256, exigem emissor e claims temporais, e têm validade limitada.
+- Login e cadastro têm limites de requisição atômicos dentro de um processo. **Esse armazenamento em memória não sincroniza workers nem instâncias**; em produção, substitua-o por Redis ou por um gateway com armazenamento compartilhado.
+- A aplicação não confia automaticamente em `X-Forwarded-For`. Configure o proxy e a extração de IP de forma explícita antes de depender de limites por endereço.
+- JWT é enviado como Bearer no cabeçalho, não como cookie. Portanto, o servidor não implementa CSRF para cookies nem fingerprint por IP/User-Agent. Se o cliente usar cookies, será necessário projetar proteção CSRF e atributos `Secure`, `HttpOnly` e `SameSite`.
+- CSP e demais headers são aplicados às respostas; eles não substituem autorização ou codificação contextual no frontend. HSTS e redirecionamento HTTPS devem ser configurados no proxy/servidor TLS.
+- Em produção, use uma chave gerenciada por secret store, banco adequado, HTTPS, migrações controladas e monitoramento. Não exponha endpoints administrativos sem autorização específica.

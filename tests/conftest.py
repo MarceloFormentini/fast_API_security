@@ -1,21 +1,76 @@
-from fastapi.testclient import TestClient
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.core.rate_limiter import (
+    login_rate_limiter,
+    registration_rate_limiter,
+)
+from app.core.config import settings
+from app.db.session import Base, get_db
 from app.main import app
 
-@pytest.fixture(scope="session")
-def client():
-    return TestClient(app)
 
-@pytest.fixture(scope="module")
-def auth_cookies(client):
-    # Cria usuário e faz login, retorna cookies e token
-    client.post("/register", json={"username":"user1", "password":"pass"})
+@pytest.fixture()
+def db_session_factory():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    testing_session_local = sessionmaker(
+        autocommit=False,
+        autoflush=False,
+        bind=engine,
+    )
+    try:
+        yield testing_session_local
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture()
+def client(db_session_factory):
+    registration_enabled = settings.ALLOW_PUBLIC_REGISTRATION
+    settings.ALLOW_PUBLIC_REGISTRATION = True
+
+    def override_get_db():
+        db = db_session_factory()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    registration_rate_limiter.clear()
+    login_rate_limiter.clear()
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.clear()
+        settings.ALLOW_PUBLIC_REGISTRATION = registration_enabled
+        registration_rate_limiter.clear()
+        login_rate_limiter.clear()
+
+
+@pytest.fixture()
+def auth_headers(client):
+    registration = client.post(
+        "/register",
+        json={"username": "test_user", "password": "a-strong-test-password"},
+    )
+    assert registration.status_code == 201
+
     login = client.post(
         "/login",
-        data={"username":"user1", "password":"pass"},
-        headers={"Content-Type": "application/x-www-form-urlencoded"}
+        data={
+            "username": "test_user",
+            "password": "a-strong-test-password",
+        },
     )
     assert login.status_code == 200
-    cookies = login.cookies
-    token = login.json()["access_token"]
-    return {"cookies": cookies, "token": token}
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}
