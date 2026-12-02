@@ -6,33 +6,37 @@ def test_team_routes_require_authentication(client):
     ).status_code == 401
 
 
-def test_create_and_list_teams(client, auth_headers):
+def test_create_and_list_teams(client, admin_auth_headers):
     created = client.post(
         "/teams",
         json={"code": "T1", "name": "Team One"},
-        headers=auth_headers,
+        headers=admin_auth_headers,
     )
     assert created.status_code == 201
     assert created.json() == {"id": 1, "code": "T1", "name": "Team One"}
 
-    listed = client.get("/teams", headers=auth_headers)
+    listed = client.get("/teams", headers=admin_auth_headers)
     assert listed.status_code == 200
     assert listed.json() == [created.json()]
 
 
-def test_duplicate_team_code_returns_conflict(client, auth_headers):
+def test_duplicate_team_code_returns_conflict(client, admin_auth_headers):
     payload = {"code": "T1", "name": "Team One"}
-    assert client.post("/teams", json=payload, headers=auth_headers).status_code == 201
+    assert client.post(
+        "/teams",
+        json=payload,
+        headers=admin_auth_headers,
+    ).status_code == 201
 
-    duplicate = client.post("/teams", json=payload, headers=auth_headers)
+    duplicate = client.post("/teams", json=payload, headers=admin_auth_headers)
     assert duplicate.status_code == 409
 
 
-def test_invalid_team_payload_is_rejected(client, auth_headers):
+def test_invalid_team_payload_is_rejected(client, admin_auth_headers):
     response = client.post(
         "/teams",
         json={"code": " ", "name": ""},
-        headers=auth_headers,
+        headers=admin_auth_headers,
     )
     assert response.status_code == 422
 

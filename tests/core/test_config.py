@@ -23,6 +23,7 @@ def test_valid_settings_parse_environment_and_secret():
         ENVIRONMENT="production",
         ALLOW_PUBLIC_REGISTRATION="true",
         ACCESS_TOKEN_EXPIRE_MINUTES="15",
+        ADMIN_USERNAME="  Root_User ",
         _env_file=None,
     )
 
@@ -30,6 +31,7 @@ def test_valid_settings_parse_environment_and_secret():
     assert settings.is_production
     assert settings.ALLOW_PUBLIC_REGISTRATION is True
     assert settings.ACCESS_TOKEN_EXPIRE_MINUTES == 15
+    assert settings.ADMIN_USERNAME == "root_user"
 
 
 @pytest.mark.parametrize("minutes", [0, -1, 1441])

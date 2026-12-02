@@ -60,6 +60,7 @@ Configurações disponíveis:
 | `JWT_ISSUER` | `fast-api-security` | Emissor validado nos tokens |
 | `ENVIRONMENT` | `development` | Em `production`, desabilita a documentação |
 | `ALLOW_PUBLIC_REGISTRATION` | `false` | Habilita ou não o cadastro público |
+| `ADMIN_USERNAME` | Não definido | Username previamente provisionado que receberá o papel `admin` após autenticação válida |
 
 O cadastro público está desligado por padrão. Habilite-o apenas se esse for o fluxo esperado; em produção, prefira criação de contas por convite ou por uma operação administrativa autenticada.
 
@@ -72,6 +73,7 @@ alembic upgrade head
 ```
 
 A migração inicial adota tabelas preexistentes quando presentes, preservando dados; as migrações seguintes adicionam o estado ativo à conta e as tabelas de sessões e refresh tokens.
+Configure `ADMIN_USERNAME` para uma conta existente e confiável antes de seu primeiro login; não aponte essa variável para uma conta cujo nome possa ser registrado por terceiros. A migração RBAC cria o catálogo de permissões e os papéis `admin` e `user`, concede todas as permissões ao admin e atribui `teams.read` aos usuários existentes.
 
 ## Executar e testar
 
@@ -132,6 +134,14 @@ Authorization: Bearer <access_token>
 ```
 
 As requisições autenticadas consultam o usuário e a sessão no banco; contas inativas ou sessões revogadas/expiradas deixam de aceitar access tokens existentes.
+
+O perfil padrão recebe somente `teams.read`; por isso pode listar, mas não criar times. Todas as rotas validam autorização no backend. O administrador provisionado por `ADMIN_USERNAME` recebe o papel `admin`, com todas as permissões iniciais. As permissões são independentes dos papéis, ambos persistidos no banco:
+
+- `GET /permissions` lista o catálogo e `GET /permissions/roles` lista papéis e suas permissões.
+- `PUT /permissions/roles/{role_name}/permissions` substitui as permissões de um papel.
+- `PUT /permissions/users/{user_id}/roles` substitui os papéis de uma conta.
+
+Esses endpoints exigem `permissions.manage`. Essa permissão não pode ser removida do papel `admin`, não pode ser atribuída a outros papéis, e o último administrador ativo não pode ser despromovido.
 
 ## Controles de segurança e limites conhecidos
 

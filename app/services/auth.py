@@ -7,6 +7,7 @@ from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.authorization import assign_role, ensure_default_authorization
 from app.core.config import settings
 from app.core.security import (
     create_access_token,
@@ -72,6 +73,11 @@ class AuthService:
         if user is None or not user.is_active or not password_is_valid:
             logger.warning("Authentication failed")
             raise HTTPException(status_code=401, detail="Invalid credentials")
+
+        configured_admin = settings.ADMIN_USERNAME
+        if configured_admin and user.username.casefold() == configured_admin:
+            roles = ensure_default_authorization(db)
+            assign_role(db, user.id, roles["admin"].id)
 
         now = _utc_now()
         expires_at = now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)

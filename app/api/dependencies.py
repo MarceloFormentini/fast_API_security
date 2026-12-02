@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.auth_session import AuthSession
+from app.models.authorization import Permission, Role, role_permissions, user_roles
 from app.models.user import User
 from app.repositories.user import UserRepository
 
@@ -65,6 +66,32 @@ def get_current_user(
     context: AuthContext = Depends(get_current_auth_context),
 ) -> User:
     return context.user
+
+
+def require_permission(permission_name: str):
+    def permission_dependency(
+        context: AuthContext = Depends(get_current_auth_context),
+        db: Session = Depends(get_db),
+    ) -> AuthContext:
+        has_permission = (
+            db.query(Permission.id)
+            .join(
+                role_permissions,
+                role_permissions.c.permission_id == Permission.id,
+            )
+            .join(Role, Role.id == role_permissions.c.role_id)
+            .join(user_roles, user_roles.c.role_id == Role.id)
+            .filter(
+                user_roles.c.user_id == context.user.id,
+                Permission.name == permission_name,
+            )
+            .first()
+        )
+        if has_permission is None:
+            raise HTTPException(status_code=403, detail="Insufficient permissions")
+        return context
+
+    return permission_dependency
 
 
 def _session_expired(expires_at: datetime) -> bool:

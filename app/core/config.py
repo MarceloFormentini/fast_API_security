@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     JWT_ISSUER: str = "fast-api-security"
     ENVIRONMENT: Literal["development", "production", "test"] = "development"
     ALLOW_PUBLIC_REGISTRATION: bool = False
+    ADMIN_USERNAME: str | None = None
 
     @field_validator("SECRET_KEY")
     @classmethod
@@ -26,6 +27,14 @@ class Settings(BaseSettings):
         if len(secret.encode("utf-8")) < 32:
             raise ValueError("SECRET_KEY must contain at least 32 bytes")
         return value
+
+    @field_validator("ADMIN_USERNAME")
+    @classmethod
+    def normalize_admin_username(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        username = value.strip().casefold()
+        return username or None
 
     @property
     def is_production(self) -> bool:

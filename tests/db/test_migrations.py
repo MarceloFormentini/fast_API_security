@@ -60,11 +60,36 @@ def test_migrations_create_schema_and_preserve_legacy_user(
         ).fetchall()
     }
     assert {"auth_sessions", "refresh_tokens"} <= table_names
+    assert {"roles", "permissions", "role_permissions", "user_roles"} <= table_names
+    role_permissions = connection.execute(
+        """
+        SELECT roles.name, permissions.name
+        FROM role_permissions
+        JOIN roles ON roles.id = role_permissions.role_id
+        JOIN permissions ON permissions.id = role_permissions.permission_id
+        """
+    ).fetchall()
+    admin_permissions = {
+        permission for role, permission in role_permissions if role == "admin"
+    }
+    assert "permissions.manage" in admin_permissions
+    assert "teams.read" in admin_permissions
+    assert ("user", "teams.read") in role_permissions
     active_users = connection.execute(
         "SELECT username, hashed_password, is_active FROM users"
     ).fetchall()
     if with_legacy_schema:
         assert active_users == [("legacy_user", "existing-hash", 1)]
+        legacy_roles = connection.execute(
+            """
+            SELECT roles.name
+            FROM user_roles
+            JOIN roles ON roles.id = user_roles.role_id
+            JOIN users ON users.id = user_roles.user_id
+            WHERE users.username = 'legacy_user'
+            """
+        ).fetchall()
+        assert legacy_roles == [("user",)]
     else:
         assert active_users == []
     connection.close()

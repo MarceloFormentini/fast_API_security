@@ -1,6 +1,8 @@
 from sqlalchemy.orm import Session
 
+from app.core.authorization import ensure_default_authorization
 from app.core.security import hash_password
+from app.models.authorization import Role, user_roles
 from app.models.user import User
 
 
@@ -11,12 +13,25 @@ class UserRepository:
     def get_by_id(self, db: Session, user_id: int) -> User | None:
         return db.get(User, user_id)
 
-    def create(self, db: Session, username: str, password: str) -> User:
+    def create(
+        self,
+        db: Session,
+        username: str,
+        password: str,
+        role_names: list[str] | None = None,
+    ) -> User:
+        ensure_default_authorization(db)
         user = User(
             username=username,
             hashed_password=hash_password(password),
         )
         db.add(user)
+        db.flush()
+        for role_name in role_names or ["user"]:
+            role = db.query(Role).filter_by(name=role_name).one()
+            db.execute(
+                user_roles.insert().values(user_id=user.id, role_id=role.id)
+            )
         db.commit()
         db.refresh(user)
         return user
