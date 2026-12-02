@@ -43,4 +43,9 @@ def test_user_read_supports_orm_attributes_without_hash():
 
 
 def test_token_defaults_to_bearer():
-    assert Token(access_token="signed-token").token_type == "bearer"
+    token = Token(
+        access_token="signed-token",
+        refresh_token="opaque-refresh-token-value-123456",
+        expires_in=900,
+    )
+    assert token.token_type == "bearer"

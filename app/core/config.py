@@ -12,7 +12,8 @@ class Settings(BaseSettings):
     )
 
     SECRET_KEY: SecretStr
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30, gt=0, le=1440)
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=15, gt=0, le=1440)
+    REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=30, gt=0, le=30)
     SQLALCHEMY_DATABASE_URL: str = "sqlite:///./test.db"
     JWT_ISSUER: str = "fast-api-security"
     ENVIRONMENT: Literal["development", "production", "test"] = "development"

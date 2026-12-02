@@ -3,8 +3,10 @@ from unittest.mock import Mock
 import pytest
 from fastapi import HTTPException
 
+from app.models.auth_session import AuthSession, RefreshToken
 from app.repositories.user import UserRepository
-from app.schemas.auth import UserCreate
+from app.schemas.auth import Token, UserCreate
+from app.core.security import hash_refresh_token
 from app.services.auth import AuthService
 
 
@@ -18,7 +20,12 @@ def test_auth_service_registers_and_authenticates(db_session_factory):
         token = service.authenticate(db, "SERVICE_USER", "service-password")
 
         assert user.username == "service_user"
-        assert isinstance(token, str)
+        assert isinstance(token, Token)
+        assert token.refresh_token
+        stored_refresh = db.query(RefreshToken).one()
+        assert stored_refresh.token_hash == hash_refresh_token(token.refresh_token)
+        assert token.refresh_token not in stored_refresh.token_hash
+        assert db.query(AuthSession).one().user_id == user.id
         with pytest.raises(HTTPException) as error:
             service.register(
                 db,

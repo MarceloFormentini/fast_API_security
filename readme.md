@@ -54,7 +54,8 @@ Configurações disponíveis:
 | Variável | Padrão | Finalidade |
 |---|---|---|
 | `SECRET_KEY` | Obrigatória | Assinatura dos JWTs |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Validade do token, máximo de 24 horas |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Validade do token de acesso, máximo de 24 horas |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Validade absoluta da sessão e do refresh token, máximo de 30 dias |
 | `SQLALCHEMY_DATABASE_URL` | `sqlite:///./test.db` | Banco de dados |
 | `JWT_ISSUER` | `fast-api-security` | Emissor validado nos tokens |
 | `ENVIRONMENT` | `development` | Em `production`, desabilita a documentação |
@@ -70,7 +71,7 @@ As tabelas não são criadas durante a importação da aplicação. Aplique as m
 alembic upgrade head
 ```
 
-A migração inicial adota tabelas preexistentes quando presentes, preservando dados; a migração seguinte adiciona o estado ativo à conta. Para novos campos ou tabelas, crie e revise uma migração Alembic antes de aplicá-la.
+A migração inicial adota tabelas preexistentes quando presentes, preservando dados; as migrações seguintes adicionam o estado ativo à conta e as tabelas de sessões e refresh tokens.
 
 ## Executar e testar
 
@@ -110,7 +111,17 @@ O nome de usuário é normalizado para minúsculas e aceita de 3 a 50 caracteres
 
 ### Login
 
-`POST /login` com dados `application/x-www-form-urlencoded` (`username` e `password`). A resposta contém um token assinado com `sub`, `iss`, `iat` e `exp`.
+`POST /login` com dados `application/x-www-form-urlencoded` (`username` e `password`). A resposta contém um JWT de acesso (15 minutos por padrão) e um refresh token aleatório opaco. O JWT inclui `sub`, `sid`, `iss`, `iat` e `exp`; o refresh token não é um JWT.
+
+### Renovação e sessões
+
+- `POST /refresh` recebe `{"refresh_token": "..."}`. Cada token só pode ser usado uma vez; a resposta inclui um novo par de tokens. Reutilizar um refresh token consumido revoga a sessão inteira. O servidor guarda somente o hash SHA-256 de cada token.
+- `GET /sessions` lista as sessões ativas da conta, identifica a sessão atual e informa IP, User-Agent, criação, último uso e expiração.
+- `POST /logout` revoga a sessão associada ao access token atual.
+- `DELETE /sessions/{session_id}` revoga uma sessão específica da própria conta.
+- `POST /logout-all` revoga todas as sessões da conta.
+
+A validade da sessão é absoluta: renovações rotacionam o token, mas não estendem o prazo inicial de até 30 dias. Depois disso, é necessário autenticar novamente. Aplique a migração (`alembic upgrade head`) antes de usar esses endpoints.
 
 ### Rotas de times
 
@@ -120,12 +131,13 @@ O nome de usuário é normalizado para minúsculas e aceita de 3 a 50 caracteres
 Authorization: Bearer <access_token>
 ```
 
-As requisições autenticadas consultam novamente o usuário no banco; contas inativas ou removidas deixam de aceitar tokens existentes.
+As requisições autenticadas consultam o usuário e a sessão no banco; contas inativas ou sessões revogadas/expiradas deixam de aceitar access tokens existentes.
 
 ## Controles de segurança e limites conhecidos
 
 - Senhas usam bcrypt com fator de custo 12. O algoritmo limita a entrada a 72 bytes, restrição validada antes do hashing.
-- JWTs aceitam somente HS256, exigem emissor e claims temporais, e têm validade limitada.
+- JWTs de acesso aceitam somente HS256, exigem emissor e claims temporais, duram 15 minutos por padrão e estão vinculados a uma sessão revogável.
+- Refresh tokens aleatórios são armazenados somente como hashes, rotacionados em cada uso e invalidados por sessão, por usuário ou após detecção de reutilização. Cada refresh token consumido é mantido para detectar replay durante a vida da sessão.
 - Login e cadastro têm limites de requisição atômicos dentro de um processo. **Esse armazenamento em memória não sincroniza workers nem instâncias**; em produção, substitua-o por Redis ou por um gateway com armazenamento compartilhado.
 - A aplicação não confia automaticamente em `X-Forwarded-For`. Configure o proxy e a extração de IP de forma explícita antes de depender de limites por endereço.
 - JWT é enviado como Bearer no cabeçalho, não como cookie. Portanto, o servidor não implementa CSRF para cookies nem fingerprint por IP/User-Agent. Se o cliente usar cookies, será necessário projetar proteção CSRF e atributos `Secure`, `HttpOnly` e `SameSite`.

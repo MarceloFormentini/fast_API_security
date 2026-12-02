@@ -34,4 +34,22 @@ class UserRead(BaseModel):
 
 class Token(BaseModel):
     access_token: str
+    refresh_token: str
+    expires_in: int
     token_type: str = "bearer"
+
+
+class RefreshRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_token: str = Field(min_length=32, max_length=256)
+
+
+class SessionRead(BaseModel):
+    id: str
+    current: bool
+    created_at: str
+    last_used_at: str
+    expires_at: str
+    client_ip: str | None
+    user_agent: str | None

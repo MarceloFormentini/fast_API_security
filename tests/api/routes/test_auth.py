@@ -78,6 +78,7 @@ def test_login_returns_signed_token_with_required_claims(client):
 
     assert response.status_code == 200
     assert response.json()["token_type"] == "bearer"
+    assert response.json()["expires_in"] == settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
     payload = jwt.decode(
         response.json()["access_token"],
         settings.SECRET_KEY.get_secret_value(),
@@ -86,6 +87,8 @@ def test_login_returns_signed_token_with_required_claims(client):
         options={"require": ["exp", "iat", "iss", "sub"]},
     )
     assert payload["sub"] == "1"
+    assert payload["sid"]
+    assert len(response.json()["refresh_token"]) >= 64
 
 
 def test_login_has_same_error_for_unknown_user_and_wrong_password(client):

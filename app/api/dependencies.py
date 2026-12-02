@@ -1,3 +1,6 @@
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
 from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
 import jwt
@@ -5,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db
+from app.models.auth_session import AuthSession
 from app.models.user import User
 from app.repositories.user import UserRepository
 
@@ -12,10 +16,16 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/login")
 user_repository = UserRepository()
 
 
-def get_current_user(
+@dataclass(frozen=True)
+class AuthContext:
+    user: User
+    auth_session: AuthSession
+
+
+def get_current_auth_context(
     token: str = Depends(oauth2_scheme),
     db: Session = Depends(get_db),
-) -> User:
+) -> AuthContext:
     credentials_error = HTTPException(
         status_code=401,
         detail="Invalid or expired credentials",
@@ -31,6 +41,7 @@ def get_current_user(
             options={"require": ["exp", "iat", "iss", "sub"]},
         )
         user_id = int(payload["sub"])
+        session_id = str(payload["sid"])
     except (jwt.PyJWTError, KeyError, TypeError, ValueError) as exc:
         raise credentials_error from exc
 
@@ -38,4 +49,25 @@ def get_current_user(
     if user is None or not user.is_active:
         raise credentials_error
 
-    return user
+    auth_session = db.get(AuthSession, session_id)
+    if (
+        auth_session is None
+        or auth_session.user_id != user.id
+        or auth_session.revoked_at is not None
+        or _session_expired(auth_session.expires_at)
+    ):
+        raise credentials_error
+
+    return AuthContext(user=user, auth_session=auth_session)
+
+
+def get_current_user(
+    context: AuthContext = Depends(get_current_auth_context),
+) -> User:
+    return context.user
+
+
+def _session_expired(expires_at: datetime) -> bool:
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return expires_at <= datetime.now(timezone.utc)

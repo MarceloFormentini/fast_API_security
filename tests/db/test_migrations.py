@@ -53,6 +53,13 @@ def test_migrations_create_schema_and_preserve_legacy_user(
         row[1] for row in connection.execute("PRAGMA table_info(users)").fetchall()
     }
     assert {"username", "hashed_password", "is_active"} <= user_columns
+    table_names = {
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    assert {"auth_sessions", "refresh_tokens"} <= table_names
     active_users = connection.execute(
         "SELECT username, hashed_password, is_active FROM users"
     ).fetchall()

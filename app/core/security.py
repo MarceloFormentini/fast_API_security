@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
+import secrets
 
 import bcrypt
 import jwt
@@ -36,11 +38,12 @@ def get_dummy_password_hash() -> str:
     return _DUMMY_PASSWORD_HASH
 
 
-def create_access_token(user_id: int) -> str:
+def create_access_token(user_id: int, session_id: str) -> str:
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     payload = {
         "sub": str(user_id),
+        "sid": session_id,
         "iss": settings.JWT_ISSUER,
         "iat": now,
         "exp": expires_at,
@@ -50,3 +53,11 @@ def create_access_token(user_id: int) -> str:
         settings.SECRET_KEY.get_secret_value(),
         algorithm="HS256",
     )
+
+
+def create_refresh_token() -> str:
+    return secrets.token_urlsafe(48)
+
+
+def hash_refresh_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
