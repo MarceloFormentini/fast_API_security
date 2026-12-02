@@ -61,6 +61,10 @@ def test_migrations_create_schema_and_preserve_legacy_user(
     }
     assert {"auth_sessions", "refresh_tokens"} <= table_names
     assert {"roles", "permissions", "role_permissions", "user_roles"} <= table_names
+    team_columns = {
+        row[1] for row in connection.execute("PRAGMA table_info(teams)").fetchall()
+    }
+    assert "owner_id" in team_columns
     role_permissions = connection.execute(
         """
         SELECT roles.name, permissions.name

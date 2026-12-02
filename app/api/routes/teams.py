@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import require_permission
+from app.api.dependencies import AuthContext, require_permission
 from app.db.session import get_db
 from app.models.team import Team
 from app.repositories.team import TeamRepository
@@ -24,8 +24,9 @@ team_service = TeamService(TeamRepository())
 def create_team(
     team: TeamCreate,
     db: Session = Depends(get_db),
+    context: AuthContext = Depends(require_permission("teams.create")),
 ) -> Team:
-    return team_service.create_team(db, team)
+    return team_service.create_team(db, team, owner_id=context.user.id)
 
 
 @router.get(
@@ -35,5 +36,6 @@ def create_team(
 )
 def list_teams(
     db: Session = Depends(get_db),
+    context: AuthContext = Depends(require_permission("teams.read")),
 ) -> list[Team]:
-    return team_service.list_teams(db)
+    return team_service.list_teams(db, user_id=context.user.id)

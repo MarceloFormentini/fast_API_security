@@ -4,12 +4,21 @@ from app.models.team import Team
 
 
 class TeamRepository:
-    def create(self, db: Session, code: str, name: str) -> Team:
-        team = Team(code=code, name=name)
+    def create(
+        self,
+        db: Session,
+        code: str,
+        name: str,
+        owner_id: int | None = None,
+    ) -> Team:
+        team = Team(code=code, name=name, owner_id=owner_id)
         db.add(team)
         db.commit()
         db.refresh(team)
         return team
 
-    def list(self, db: Session) -> list[Team]:
-        return db.query(Team).order_by(Team.id).all()
+    def list(self, db: Session, owner_id: int | None = None) -> list[Team]:
+        query = db.query(Team)
+        if owner_id is not None:
+            query = query.filter(Team.owner_id == owner_id)
+        return query.order_by(Team.id).all()

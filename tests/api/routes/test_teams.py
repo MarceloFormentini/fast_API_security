@@ -41,6 +41,56 @@ def test_invalid_team_payload_is_rejected(client, admin_auth_headers):
     assert response.status_code == 422
 
 
+def test_standard_users_only_list_their_own_teams(
+    client,
+    admin_auth_headers,
+):
+    updated = client.put(
+        "/permissions/roles/user/permissions",
+        json={"permissions": ["teams.read", "teams.create"]},
+        headers=admin_auth_headers,
+    )
+    assert updated.status_code == 200
+
+    def register_and_login(username):
+        registration = client.post(
+            "/register",
+            json={"username": username, "password": "a-strong-test-password"},
+        )
+        assert registration.status_code == 201
+        login = client.post(
+            "/login",
+            data={"username": username, "password": "a-strong-test-password"},
+        )
+        assert login.status_code == 200
+        return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    joao_headers = register_and_login("joao")
+    maria_headers = register_and_login("maria")
+
+    joao_team = client.post(
+        "/teams",
+        json={"code": "JOAO", "name": "Equipe do Joao"},
+        headers=joao_headers,
+    )
+    assert joao_team.status_code == 201
+
+    maria_team = client.post(
+        "/teams",
+        json={"code": "MARIA", "name": "Equipe da Maria"},
+        headers=maria_headers,
+    )
+    assert maria_team.status_code == 201
+
+    joao_list = client.get("/teams", headers=joao_headers)
+    maria_list = client.get("/teams", headers=maria_headers)
+
+    assert joao_list.status_code == 200
+    assert joao_list.json() == [joao_team.json()]
+    assert maria_list.status_code == 200
+    assert maria_list.json() == [maria_team.json()]
+
+
 def test_security_headers_are_present(client):
     response = client.get("/teams")
 
