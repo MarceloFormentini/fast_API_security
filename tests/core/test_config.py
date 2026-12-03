@@ -63,7 +63,10 @@ def test_jwt_keyring_rejects_short_keys():
         )
 
 
-def test_jwt_requires_legacy_secret_or_keyring():
+def test_jwt_requires_legacy_secret_or_keyring(monkeypatch):
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+    monkeypatch.delenv("JWT_KEYS", raising=False)
+
     with pytest.raises(ValidationError, match="Configure JWT_KEYS or SECRET_KEY"):
         Settings(_env_file=None)
 
