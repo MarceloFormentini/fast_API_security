@@ -61,6 +61,14 @@ Configurações disponíveis:
 | `ENVIRONMENT` | `development` | Em `production`, desabilita a documentação |
 | `ALLOW_PUBLIC_REGISTRATION` | `false` | Habilita ou não o cadastro público |
 | `ADMIN_USERNAME` | Não definido | Username previamente provisionado que receberá o papel `admin` após autenticação válida |
+| `TRUSTED_PROXY_IPS` | Lista vazia | IPs ou redes CIDR autorizadas a fornecer `X-Forwarded-For` |
+| `REGISTRATION_RATE_LIMIT` | `5` | Número máximo de cadastros por IP na janela |
+| `REGISTRATION_RATE_WINDOW_SECONDS` | `3600` | Janela do limite de cadastros |
+| `LOGIN_RATE_LIMIT` | `10` | Número máximo de tentativas por IP ou usuário na janela |
+| `LOGIN_RATE_WINDOW_SECONDS` | `300` | Janela dos limites por IP e usuário |
+| `PASSWORD_SPRAY_RATE_LIMIT` | `30` | Número máximo de tentativas de login por IP na proteção contra password spraying |
+| `PASSWORD_SPRAY_WINDOW_SECONDS` | `900` | Janela da proteção contra password spraying |
+| `RATE_LIMITER_MAX_KEYS` | `10000` | Número máximo de chaves mantidas por cada limitador em memória |
 
 O cadastro público está desligado por padrão. Habilite-o apenas se esse for o fluxo esperado; em produção, prefira criação de contas por convite ou por uma operação administrativa autenticada.
 
@@ -147,6 +155,8 @@ Esses endpoints exigem `permissions.manage`. Essa permissão não pode ser remov
 
 - Senhas usam bcrypt com fator de custo 12. O algoritmo limita a entrada a 72 bytes, restrição validada antes do hashing.
 - JWTs de acesso aceitam somente HS256, exigem emissor e claims temporais, duram 15 minutos por padrão e estão vinculados a uma sessão revogável.
+- O login aplica limites independentes por IP e usuário, além de um limite agregado por IP contra password spraying. Os contadores são configuráveis e permanecem limitados em quantidade por processo.
+- `TRUSTED_PROXY_IPS` aceita IPs ou redes CIDR separados por vírgula. Na cadeia `X-Forwarded-For`, o último endereço não confiável só é usado quando o IP direto da conexão está nessa lista.
 - Refresh tokens aleatórios são armazenados somente como hashes, rotacionados em cada uso e invalidados por sessão, por usuário ou após detecção de reutilização. Cada refresh token consumido é mantido para detectar replay durante a vida da sessão.
 - Login e cadastro têm limites de requisição atômicos dentro de um processo. **Esse armazenamento em memória não sincroniza workers nem instâncias**; em produção, substitua-o por Redis ou por um gateway com armazenamento compartilhado.
 - A aplicação não confia automaticamente em `X-Forwarded-For`. Configure o proxy e a extração de IP de forma explícita antes de depender de limites por endereço.

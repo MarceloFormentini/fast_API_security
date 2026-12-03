@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from ipaddress import ip_address, ip_network
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
@@ -8,6 +9,7 @@ from app.api.dependencies import AuthContext, get_current_auth_context
 from app.core.config import settings
 from app.core.rate_limiter import (
     login_rate_limiter,
+    password_spray_rate_limiter,
     registration_rate_limiter,
 )
 from app.db.session import get_db
@@ -22,7 +24,62 @@ auth_service = AuthService(UserRepository())
 
 
 def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    direct_ip = request.client.host if request.client else ""
+    if not direct_ip:
+        return "unknown"
+
+    trusted_proxy_entries = [
+        value.strip()
+        for value in settings.TRUSTED_PROXY_IPS.split(",")
+        if value.strip()
+    ]
+    try:
+        direct_address = ip_address(direct_ip)
+    except ValueError:
+        return direct_ip
+
+    trusted_direct_peer = False
+    for entry in trusted_proxy_entries:
+        try:
+            trusted_direct_peer = direct_address in ip_network(entry, strict=False)
+        except ValueError:
+            try:
+                trusted_direct_peer = direct_address == ip_address(entry)
+            except ValueError:
+                trusted_direct_peer = False
+        if trusted_direct_peer:
+            break
+    if not trusted_direct_peer:
+        return direct_ip
+
+    forwarded_for = request.headers.get("x-forwarded-for")
+    if not forwarded_for:
+        return direct_ip
+
+    for candidate in reversed(
+        [value.strip() for value in forwarded_for.split(",")]
+    ):
+        try:
+            candidate_address = ip_address(candidate)
+        except ValueError:
+            continue
+        candidate_is_trusted = False
+        for entry in trusted_proxy_entries:
+            try:
+                candidate_is_trusted = candidate_address in ip_network(
+                    entry,
+                    strict=False,
+                )
+            except ValueError:
+                try:
+                    candidate_is_trusted = candidate_address == ip_address(entry)
+                except ValueError:
+                    candidate_is_trusted = False
+            if candidate_is_trusted:
+                break
+        if not candidate_is_trusted:
+            return candidate
+    return direct_ip
 
 
 @router.post("/register", response_model=UserRead, status_code=201)
@@ -36,8 +93,8 @@ def register(
 
     registration_rate_limiter.check(
         f"register:{_client_ip(request)}",
-        limit=5,
-        window_seconds=3600,
+        limit=settings.REGISTRATION_RATE_LIMIT,
+        window_seconds=settings.REGISTRATION_RATE_WINDOW_SECONDS,
     )
     return auth_service.register(db, user)
 
@@ -51,13 +108,18 @@ def login(
     client_ip = _client_ip(request)
     login_rate_limiter.check(
         f"login:ip:{client_ip}",
-        limit=10,
-        window_seconds=300,
+        limit=settings.LOGIN_RATE_LIMIT,
+        window_seconds=settings.LOGIN_RATE_WINDOW_SECONDS,
     )
     login_rate_limiter.check(
         f"login:user:{form_data.username.strip().casefold()}",
-        limit=10,
-        window_seconds=300,
+        limit=settings.LOGIN_RATE_LIMIT,
+        window_seconds=settings.LOGIN_RATE_WINDOW_SECONDS,
+    )
+    password_spray_rate_limiter.check(
+        f"login-spray:ip:{client_ip}",
+        limit=settings.PASSWORD_SPRAY_RATE_LIMIT,
+        window_seconds=settings.PASSWORD_SPRAY_WINDOW_SECONDS,
     )
 
     access_token = auth_service.authenticate(

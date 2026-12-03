@@ -6,6 +6,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.rate_limiter import (
     login_rate_limiter,
+    password_spray_rate_limiter,
     registration_rate_limiter,
 )
 from app.core.config import settings
@@ -47,6 +48,7 @@ def client(db_session_factory):
     app.dependency_overrides[get_db] = override_get_db
     registration_rate_limiter.clear()
     login_rate_limiter.clear()
+    password_spray_rate_limiter.clear()
     try:
         with TestClient(app) as test_client:
             yield test_client
@@ -55,6 +57,7 @@ def client(db_session_factory):
         settings.ALLOW_PUBLIC_REGISTRATION = registration_enabled
         registration_rate_limiter.clear()
         login_rate_limiter.clear()
+        password_spray_rate_limiter.clear()
 
 
 @pytest.fixture()

@@ -19,6 +19,14 @@ class Settings(BaseSettings):
     ENVIRONMENT: Literal["development", "production", "test"] = "development"
     ALLOW_PUBLIC_REGISTRATION: bool = False
     ADMIN_USERNAME: str | None = None
+    TRUSTED_PROXY_IPS: str = ""
+    REGISTRATION_RATE_LIMIT: int = Field(default=5, ge=1)
+    REGISTRATION_RATE_WINDOW_SECONDS: int = Field(default=3600, ge=1)
+    LOGIN_RATE_LIMIT: int = Field(default=10, ge=1)
+    LOGIN_RATE_WINDOW_SECONDS: int = Field(default=300, ge=1)
+    PASSWORD_SPRAY_RATE_LIMIT: int = Field(default=30, ge=1)
+    PASSWORD_SPRAY_WINDOW_SECONDS: int = Field(default=900, ge=1)
+    RATE_LIMITER_MAX_KEYS: int = Field(default=10000, ge=100)
 
     @field_validator("SECRET_KEY")
     @classmethod

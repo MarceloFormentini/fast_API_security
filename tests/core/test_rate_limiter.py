@@ -54,3 +54,22 @@ def test_periodic_cleanup_removes_expired_keys(monkeypatch):
     limiter.check("new-key", limit=1, window_seconds=60)
 
     assert len(limiter._attempts) == 1
+
+
+def test_limiter_bounds_the_number_of_tracked_keys():
+    limiter = InMemoryRateLimiter(max_keys=2)
+    limiter.check("first", limit=100, window_seconds=60)
+    limiter.check("second", limit=100, window_seconds=60)
+    limiter.check("third", limit=100, window_seconds=60)
+
+    assert len(limiter._attempts) == 2
+
+
+def test_limiter_can_clear_one_key_without_clearing_other_keys():
+    limiter = InMemoryRateLimiter()
+    limiter.check("successful", limit=100, window_seconds=60)
+    limiter.check("other", limit=100, window_seconds=60)
+
+    limiter.clear_key("successful")
+
+    assert len(limiter._attempts) == 1

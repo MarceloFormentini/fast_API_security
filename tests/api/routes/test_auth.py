@@ -1,8 +1,10 @@
 from datetime import datetime, timedelta, timezone
 
 import jwt
+from starlette.requests import Request
 
 from app.core.config import settings
+from app.api.routes.auth import _client_ip
 from app.models.user import User
 
 
@@ -160,3 +162,24 @@ def test_login_rate_limit_returns_retry_after(client):
     )
     assert limited.status_code == 429
     assert int(limited.headers["Retry-After"]) > 0
+
+
+def test_client_ip_uses_forwarded_header_only_for_trusted_proxies(monkeypatch):
+    monkeypatch.setattr(settings, "TRUSTED_PROXY_IPS", "10.0.0.0/24")
+    trusted_request = Request(
+        {
+            "type": "http",
+            "client": ("10.0.0.5", 1234),
+            "headers": [(b"x-forwarded-for", b"198.51.100.99, 203.0.113.10, 10.0.0.5")],
+        }
+    )
+    untrusted_request = Request(
+        {
+            "type": "http",
+            "client": ("198.51.100.20", 1234),
+            "headers": [(b"x-forwarded-for", b"203.0.113.10")],
+        }
+    )
+
+    assert _client_ip(trusted_request) == "203.0.113.10"
+    assert _client_ip(untrusted_request) == "198.51.100.20"
