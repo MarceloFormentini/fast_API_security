@@ -14,6 +14,8 @@ from app.core.security import (
     create_refresh_token,
     get_dummy_password_hash,
     hash_refresh_token,
+    hash_password,
+    password_needs_rehash,
     verify_password,
 )
 from app.models.auth_session import AuthSession, RefreshToken
@@ -73,6 +75,9 @@ class AuthService:
         if user is None or not user.is_active or not password_is_valid:
             logger.warning("Authentication failed")
             raise HTTPException(status_code=401, detail="Invalid credentials")
+
+        if password_needs_rehash(password_hash):
+            self.repository.update_password_hash(db, user, hash_password(password))
 
         configured_admin = settings.ADMIN_USERNAME
         if configured_admin and user.username.casefold() == configured_admin:

@@ -132,7 +132,7 @@ Cada execução publica no resumo do workflow os percentuais de linhas e branche
 }
 ```
 
-O nome de usuário é normalizado para minúsculas e aceita de 3 a 50 caracteres ASCII alfanuméricos, ponto, hífen e sublinhado. A senha exige ao menos 12 caracteres e está limitada a 72 bytes UTF-8 pelo bcrypt. As respostas nunca incluem o hash da senha.
+O nome de usuário é normalizado para minúsculas e aceita de 3 a 50 caracteres ASCII alfanuméricos, ponto, hífen e sublinhado. A senha exige ao menos 12 caracteres e aceita até 128 caracteres; hashes novos usam Argon2id. As respostas nunca incluem o hash da senha.
 
 ### Login
 
@@ -168,7 +168,8 @@ Esses endpoints exigem `permissions.manage`. Essa permissão não pode ser remov
 
 ## Controles de segurança e limites conhecidos
 
-- Senhas usam bcrypt com fator de custo 12. O algoritmo limita a entrada a 72 bytes, restrição validada antes do hashing.
+- Senhas novas usam Argon2id com 3 iterações, 64 MiB de memória e paralelismo 4. A política atual aceita senhas de 12 a 128 caracteres, sem o limite de 72 bytes do bcrypt.
+- Hashes bcrypt existentes continuam verificáveis e são substituídos por Argon2id após o primeiro login bem-sucedido. Hashes Argon2id são verificados e podem ser atualizados automaticamente se os parâmetros configurados mudarem.
 - JWTs de acesso aceitam somente HS256, exigem emissor, audiência e claims temporais, duram 15 minutos por padrão e estão vinculados a uma sessão revogável. O cabeçalho `kid` escolhe a chave do chaveiro; chaves desconhecidas são rejeitadas.
 - O login aplica limites independentes por IP e usuário, além de um limite agregado por IP contra password spraying. Os contadores são configuráveis e permanecem limitados em quantidade por processo.
 - `TRUSTED_PROXY_IPS` aceita IPs ou redes CIDR separados por vírgula. Na cadeia `X-Forwarded-For`, o último endereço não confiável só é usado quando o IP direto da conexão está nessa lista.

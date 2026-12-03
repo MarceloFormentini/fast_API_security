@@ -17,14 +17,6 @@ class UserCreate(BaseModel):
             raise ValueError("Username may contain letters, numbers, '.', '_' and '-'")
         return username.lower()
 
-    @field_validator("password")
-    @classmethod
-    def validate_password_size(cls, value: str) -> str:
-        if len(value.encode("utf-8")) > 72:
-            raise ValueError("Password must not exceed 72 UTF-8 bytes")
-        return value
-
-
 class UserRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

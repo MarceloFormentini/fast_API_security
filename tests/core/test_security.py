@@ -1,9 +1,13 @@
-import pytest
 import jwt
 from pydantic import SecretStr
 
 from app.core.config import settings
-from app.core.security import create_access_token, hash_password, verify_password
+from app.core.security import (
+    create_access_token,
+    hash_password,
+    password_needs_rehash,
+    verify_password,
+)
 
 
 def test_password_hash_is_not_plaintext_and_verifies():
@@ -12,20 +16,45 @@ def test_password_hash_is_not_plaintext_and_verifies():
     password_hash = hash_password(password)
 
     assert password_hash != password
+    assert password_hash.startswith("$argon2id$")
     assert verify_password(password, password_hash)
     assert not verify_password("incorrect password", password_hash)
 
 
-def test_password_longer_than_bcrypt_limit_is_rejected():
-    with pytest.raises(ValueError, match="72 UTF-8 bytes"):
-        hash_password("é" * 37)
+def test_argon2id_accepts_passwords_longer_than_bcrypt_limit():
+    password = "é" * 37
+
+    password_hash = hash_password(password)
+
+    assert verify_password(password, password_hash)
 
 
 def test_verify_password_rejects_long_password_and_malformed_hash():
     valid_hash = hash_password("valid-password")
 
-    assert not verify_password("é" * 37, valid_hash)
     assert not verify_password("valid-password", "not-a-bcrypt-hash")
+    assert not verify_password("wrong-password", valid_hash)
+    assert not verify_password("x" * 129, valid_hash)
+
+
+def test_bcrypt_hashes_verify_but_are_marked_for_upgrade():
+    import bcrypt
+
+    password = "legacy-password"
+    legacy_hash = bcrypt.hashpw(
+        password.encode("utf-8"),
+        bcrypt.gensalt(rounds=4),
+    ).decode("ascii")
+
+    assert verify_password(password, legacy_hash)
+    assert not verify_password("incorrect-password", legacy_hash)
+    assert password_needs_rehash(legacy_hash)
+
+
+def test_current_argon2id_hash_does_not_need_rehash():
+    password_hash = hash_password("current-password")
+
+    assert not password_needs_rehash(password_hash)
 
 
 def test_access_token_uses_the_active_key_and_includes_key_id(monkeypatch):

@@ -13,6 +13,15 @@ class UserRepository:
     def get_by_id(self, db: Session, user_id: int) -> User | None:
         return db.get(User, user_id)
 
+    def update_password_hash(
+        self,
+        db: Session,
+        user: User,
+        password_hash: str,
+    ) -> None:
+        user.hashed_password = password_hash
+        db.commit()
+
     def create(
         self,
         db: Session,

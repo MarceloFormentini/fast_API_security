@@ -18,11 +18,11 @@ def test_user_create_rejects_invalid_usernames(username):
         UserCreate(username=username, password="long-enough-password")
 
 
-def test_user_create_rejects_extra_fields_and_invalid_password_size():
+def test_user_create_rejects_extra_fields_and_password_over_128_characters():
     with pytest.raises(ValidationError):
         UserCreate(
             username="valid_user",
-            password="é" * 37,
+            password="x" * 129,
         )
     with pytest.raises(ValidationError):
         UserCreate(

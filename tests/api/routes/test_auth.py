@@ -45,13 +45,13 @@ def test_registration_rejects_invalid_username_and_short_password(client):
     assert short_password.status_code == 422
 
 
-def test_registration_rejects_password_over_bcrypt_byte_limit(client):
+def test_registration_accepts_password_over_bcrypt_byte_limit(client):
     response = client.post(
         "/register",
         json={"username": "long_password", "password": "é" * 37},
     )
 
-    assert response.status_code == 422
+    assert response.status_code == 201
 
 
 def test_duplicate_usernames_are_case_insensitive_conflicts(client):

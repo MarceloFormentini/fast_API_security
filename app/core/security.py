@@ -2,36 +2,60 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import secrets
 
+from argon2 import PasswordHasher, Type
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 import bcrypt
 import jwt
 
 from app.core.config import settings
 
-_BCRYPT_ROUNDS = 12
-_DUMMY_PASSWORD_HASH = bcrypt.hashpw(
-    b"not-a-real-user-password",
-    bcrypt.gensalt(rounds=_BCRYPT_ROUNDS),
-).decode("ascii")
+_PASSWORD_HASHER = PasswordHasher(
+    time_cost=3,
+    memory_cost=65536,
+    parallelism=4,
+    hash_len=32,
+    salt_len=16,
+    type=Type.ID,
+)
+_DUMMY_PASSWORD_HASH = _PASSWORD_HASHER.hash("not-a-real-user-password")
 
 
 def hash_password(password: str) -> str:
-    password_bytes = password.encode("utf-8")
-    if len(password_bytes) > 72:
-        raise ValueError("bcrypt passwords cannot exceed 72 UTF-8 bytes")
-    return bcrypt.hashpw(
-        password_bytes,
-        bcrypt.gensalt(rounds=_BCRYPT_ROUNDS),
-    ).decode("ascii")
+    return _PASSWORD_HASHER.hash(password)
 
 
 def verify_password(password: str, password_hash: str) -> bool:
-    password_bytes = password.encode("utf-8")
-    if len(password_bytes) > 72:
+    if len(password) > 128:
         return False
+
+    if password_hash.startswith(("$2a$", "$2b$", "$2y$")):
+        try:
+            password_matches = bcrypt.checkpw(
+                password.encode("utf-8"),
+                password_hash.encode("ascii"),
+            )
+        except (ValueError, TypeError, UnicodeEncodeError):
+            password_matches = False
+        _verify_argon2_hash(password, _DUMMY_PASSWORD_HASH)
+        return password_matches
+
+    return _verify_argon2_hash(password, password_hash)
+
+
+def _verify_argon2_hash(password: str, password_hash: str) -> bool:
     try:
-        return bcrypt.checkpw(password_bytes, password_hash.encode("ascii"))
-    except (ValueError, TypeError, UnicodeEncodeError):
+        return _PASSWORD_HASHER.verify(password_hash, password)
+    except (InvalidHashError, VerificationError, VerifyMismatchError, TypeError):
         return False
+
+
+def password_needs_rehash(password_hash: str) -> bool:
+    if password_hash.startswith(("$2a$", "$2b$", "$2y$")):
+        return True
+    try:
+        return _PASSWORD_HASHER.check_needs_rehash(password_hash)
+    except (InvalidHashError, VerificationError, TypeError):
+        return True
 
 
 def get_dummy_password_hash() -> str:

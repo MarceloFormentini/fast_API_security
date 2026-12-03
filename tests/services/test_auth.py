@@ -1,5 +1,6 @@
 from unittest.mock import Mock
 
+import bcrypt
 import pytest
 from fastapi import HTTPException
 
@@ -70,3 +71,28 @@ def test_auth_service_rejects_invalid_password_for_existing_user(db_session_fact
             service.authenticate(db, "known_user", "wrong-password")
 
         assert error.value.status_code == 401
+
+
+def test_authentication_upgrades_legacy_bcrypt_hash(db_session_factory):
+    service = AuthService(UserRepository())
+    password = "legacy-account-password"
+    legacy_hash = bcrypt.hashpw(
+        password.encode("utf-8"),
+        bcrypt.gensalt(rounds=4),
+    ).decode("ascii")
+
+    with db_session_factory() as db:
+        user = service.register(
+            db,
+            UserCreate(username="legacy_user", password=password),
+        )
+        user.hashed_password = legacy_hash
+        db.commit()
+        user_id = user.id
+
+        token = service.authenticate(db, "legacy_user", password)
+
+        assert token.access_token
+        upgraded_user = db.get(type(user), user_id)
+        assert upgraded_user.hashed_password.startswith("$argon2id$")
+        assert upgraded_user.hashed_password != legacy_hash
