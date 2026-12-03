@@ -52,14 +52,21 @@ def test_migrations_create_schema_and_preserve_legacy_user(
     user_columns = {
         row[1] for row in connection.execute("PRAGMA table_info(users)").fetchall()
     }
-    assert {"username", "hashed_password", "is_active"} <= user_columns
+    assert {
+        "username",
+        "hashed_password",
+        "is_active",
+        "mfa_secret",
+        "mfa_enabled",
+        "mfa_last_counter",
+    } <= user_columns
     table_names = {
         row[0]
         for row in connection.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         ).fetchall()
     }
-    assert {"auth_sessions", "refresh_tokens"} <= table_names
+    assert {"auth_sessions", "refresh_tokens", "mfa_recovery_codes"} <= table_names
     assert {"roles", "permissions", "role_permissions", "user_roles"} <= table_names
     team_columns = {
         row[1] for row in connection.execute("PRAGMA table_info(teams)").fetchall()
@@ -84,6 +91,10 @@ def test_migrations_create_schema_and_preserve_legacy_user(
     ).fetchall()
     if with_legacy_schema:
         assert active_users == [("legacy_user", "existing-hash", 1)]
+        mfa_state = connection.execute(
+            "SELECT mfa_secret, mfa_enabled, mfa_last_counter FROM users"
+        ).fetchall()
+        assert mfa_state == [(None, 0, None)]
         legacy_roles = connection.execute(
             """
             SELECT roles.name

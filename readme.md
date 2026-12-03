@@ -67,6 +67,7 @@ Configurações disponíveis:
 | `SECRET_KEY` | Obrigatória se `JWT_KEYS` não estiver configurado | Chave HS256 legada/compatível; usada também para tokens antigos sem `kid` |
 | `JWT_KEYS` | Vazio | Mapa JSON de `kid` para chaves HS256, usado para assinatura e validação durante rotação |
 | `JWT_ACTIVE_KEY_ID` | `primary` | `kid` da chave usada para assinar novos tokens |
+| `MFA_ENCRYPTION_KEY` | `SECRET_KEY` ou chave JWT ativa | Chave estável para criptografar segredos TOTP; configure uma chave própria para não vincular MFA à rotação JWT |
 | `JWT_ACCEPT_LEGACY_TOKENS` | `true` | Aceita temporariamente tokens assinados com `SECRET_KEY` e sem `kid` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Validade do token de acesso, máximo de 24 horas |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Validade absoluta da sessão e do refresh token, máximo de 30 dias |
@@ -102,7 +103,7 @@ As tabelas não são criadas durante a importação da aplicação. Aplique as m
 alembic upgrade head
 ```
 
-A migração inicial adota tabelas preexistentes quando presentes, preservando dados; as migrações seguintes adicionam o estado ativo à conta e as tabelas de sessões e refresh tokens.
+A migração inicial adota tabelas preexistentes quando presentes, preservando dados; as migrações seguintes adicionam o estado ativo à conta, sessões, refresh tokens e autenticação multifator.
 Configure `ADMIN_USERNAME` para uma conta existente e confiável antes de seu primeiro login; não aponte essa variável para uma conta cujo nome possa ser registrado por terceiros. A migração RBAC cria o catálogo de permissões e os papéis `admin` e `user`, concede todas as permissões ao admin e atribui `teams.read` aos usuários existentes.
 
 ## Executar e testar
@@ -143,7 +144,19 @@ O nome de usuário é normalizado para minúsculas e aceita de 3 a 50 caracteres
 
 ### Login
 
-`POST /login` com dados `application/x-www-form-urlencoded` (`username` e `password`). A resposta contém um JWT de acesso (15 minutos por padrão) e um refresh token aleatório opaco. O JWT inclui `sub`, `sid`, `iss`, `aud`, `iat` e `exp`, além de `kid` no cabeçalho; o `aud` é definido por `JWT_AUDIENCE` e validado em todas as requisições. O refresh token não é um JWT.
+`POST /login` com dados `application/x-www-form-urlencoded` (`username` e `password`). Quando MFA está ativado, inclua também `mfa_code` com o código TOTP de seis dígitos ou um código de recuperação ainda não utilizado. A resposta contém um JWT de acesso (15 minutos por padrão) e um refresh token aleatório opaco. O JWT inclui `sub`, `sid`, `iss`, `aud`, `iat` e `exp`, além de `kid` no cabeçalho; o `aud` é definido por `JWT_AUDIENCE` e validado em todas as requisições. O refresh token não é um JWT.
+
+### Autenticação multifator (TOTP)
+
+Use um aplicativo autenticador compatível com TOTP, como Google Authenticator ou Microsoft Authenticator. Todas as rotas abaixo exigem `Authorization: Bearer <access_token>`.
+
+1. `GET /mfa` consulta se MFA está ativado.
+2. `POST /mfa/setup` com `{"password":"senha-atual"}` inicia a configuração e retorna o segredo e a URI `otpauth://` para cadastrar no aplicativo. O segredo é criptografado no banco; a resposta contém o segredo em texto, então trate-a como credencial e não a registre em logs.
+3. `POST /mfa/enable` com `{"code":"123456"}` confirma o primeiro TOTP e ativa MFA. A resposta contém dez códigos de recuperação; salve-os em local seguro, pois só são exibidos uma vez.
+4. No login, envie o campo `mfa_code` além do usuário e senha. Um código TOTP só pode ser aceito uma vez; códigos de recuperação também são de uso único.
+5. `POST /mfa/disable` com `{"password":"senha-atual","code":"123456"}` desativa MFA. O campo `code` pode ser um TOTP atual ou um código de recuperação não utilizado.
+
+`MFA_ENCRYPTION_KEY` deve permanecer estável enquanto houver segredos MFA armazenados. Se não for configurada, a aplicação deriva a chave de `SECRET_KEY` ou da chave JWT ativa; rotacionar essa chave exige que os usuários configurem MFA novamente.
 
 ### Renovação e sessões
 
@@ -181,6 +194,7 @@ Esses endpoints exigem `permissions.manage`. Essa permissão não pode ser remov
 - O login aplica limites independentes por IP e usuário, além de um limite agregado por IP contra password spraying. Os contadores são configuráveis e permanecem limitados em quantidade por processo.
 - `TRUSTED_PROXY_IPS` aceita IPs ou redes CIDR separados por vírgula. Na cadeia `X-Forwarded-For`, o último endereço não confiável só é usado quando o IP direto da conexão está nessa lista.
 - Refresh tokens aleatórios são armazenados somente como hashes, rotacionados em cada uso e invalidados por sessão, por usuário ou após detecção de reutilização. Cada refresh token consumido é mantido para detectar replay durante a vida da sessão.
+- Segredos TOTP são criptografados com Fernet; códigos de recuperação são armazenados somente como hashes e consumidos atomicamente. Contadores TOTP impedem a reutilização do mesmo código dentro da janela de validade.
 - Login e cadastro têm limites de requisição atômicos dentro de um processo. **Esse armazenamento em memória não sincroniza workers nem instâncias**; em produção, substitua-o por Redis ou por um gateway com armazenamento compartilhado.
 - A aplicação não confia automaticamente em `X-Forwarded-For`. Configure o proxy e a extração de IP de forma explícita antes de depender de limites por endereço.
 - JWT é enviado como Bearer no cabeçalho, não como cookie. Portanto, o servidor não implementa CSRF para cookies nem fingerprint por IP/User-Agent. Se o cliente usar cookies, será necessário projetar proteção CSRF e atributos `Secure`, `HttpOnly` e `SameSite`.

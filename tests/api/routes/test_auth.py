@@ -5,7 +5,9 @@ from pydantic import SecretStr
 from starlette.requests import Request
 
 from app.core.config import settings
+from app.core.mfa import generate_totp_code, verify_totp_code
 from app.api.routes.auth import _client_ip
+from app.models.auth_session import MFARecoveryCode
 from app.models.user import User
 
 
@@ -109,6 +111,167 @@ def test_login_returns_signed_token_with_required_claims(client):
         settings.JWT_ACTIVE_KEY_ID
     )
     assert len(response.json()["refresh_token"]) >= 64
+
+
+def test_totp_setup_enable_login_recovery_and_disable(
+    client,
+    db_session_factory,
+    auth_headers,
+    monkeypatch,
+):
+    fixed_timestamp = 1_700_000_000
+    monkeypatch.setattr(
+        "app.services.auth.verify_totp_code",
+        lambda secret, code: verify_totp_code(
+            secret,
+            code,
+            timestamp=fixed_timestamp,
+        ),
+    )
+    status = client.get("/mfa", headers=auth_headers)
+    assert status.status_code == 200
+    assert status.json() == {"enabled": False}
+
+    invalid_password = client.post(
+        "/mfa/setup",
+        headers=auth_headers,
+        json={"password": "wrong-password"},
+    )
+    assert invalid_password.status_code == 401
+
+    setup = client.post(
+        "/mfa/setup",
+        headers=auth_headers,
+        json={"password": "a-strong-test-password"},
+    )
+    assert setup.status_code == 200
+    secret = setup.json()["secret"]
+    assert setup.json()["provisioning_uri"].startswith("otpauth://totp/")
+    with db_session_factory() as db:
+        user = db.query(User).filter_by(username="test_user").one()
+        assert user.mfa_secret != secret
+        assert not user.mfa_enabled
+
+    wrong_code = next(
+        f"{candidate:06d}"
+        for candidate in range(1_000_000)
+        if verify_totp_code(
+            secret,
+            f"{candidate:06d}",
+            timestamp=fixed_timestamp,
+        )
+        is None
+    )
+    assert client.post(
+        "/mfa/enable",
+        headers=auth_headers,
+        json={"code": wrong_code},
+    ).status_code == 400
+    counter = fixed_timestamp // 30
+    totp_code = generate_totp_code(secret, counter)
+    enabled = client.post(
+        "/mfa/enable",
+        headers=auth_headers,
+        json={"code": totp_code},
+    )
+    assert enabled.status_code == 200
+    recovery_codes = enabled.json()["recovery_codes"]
+    assert len(recovery_codes) == 10
+    assert client.get("/mfa", headers=auth_headers).json() == {"enabled": True}
+    assert client.post(
+        "/mfa/setup",
+        headers=auth_headers,
+        json={"password": "a-strong-test-password"},
+    ).status_code == 409
+    with db_session_factory() as db:
+        assert db.query(MFARecoveryCode).count() == 10
+
+    login_data = {
+        "username": "test_user",
+        "password": "a-strong-test-password",
+    }
+    assert client.post("/login", data=login_data).status_code == 401
+    assert client.post(
+        "/login",
+        data={**login_data, "mfa_code": wrong_code},
+    ).status_code == 401
+
+    next_totp_code = generate_totp_code(secret, counter + 1)
+    totp_login = client.post(
+        "/login",
+        data={**login_data, "mfa_code": next_totp_code},
+    )
+    assert totp_login.status_code == 200
+    assert client.post(
+        "/login",
+        data={**login_data, "mfa_code": next_totp_code},
+    ).status_code == 401
+
+    recovery_login = client.post(
+        "/login",
+        data={**login_data, "mfa_code": recovery_codes[0]},
+    )
+    assert recovery_login.status_code == 200
+    assert client.post(
+        "/login",
+        data={**login_data, "mfa_code": recovery_codes[0]},
+    ).status_code == 401
+
+    disabled = client.post(
+        "/mfa/disable",
+        headers=auth_headers,
+        json={
+            "password": "a-strong-test-password",
+            "code": recovery_codes[1],
+        },
+    )
+    assert disabled.status_code == 204
+    assert client.get("/mfa", headers=auth_headers).json() == {"enabled": False}
+    assert client.post("/login", data=login_data).status_code == 200
+    with db_session_factory() as db:
+        assert db.query(MFARecoveryCode).count() == 0
+
+
+def test_mfa_disable_requires_password_and_enabled_mfa(
+    client,
+    auth_headers,
+    monkeypatch,
+):
+    fixed_timestamp = 1_700_000_000
+    monkeypatch.setattr(
+        "app.services.auth.verify_totp_code",
+        lambda secret, code: verify_totp_code(
+            secret,
+            code,
+            timestamp=fixed_timestamp,
+        ),
+    )
+    not_enabled = client.post(
+        "/mfa/disable",
+        headers=auth_headers,
+        json={"password": "a-strong-test-password", "code": "123456"},
+    )
+    assert not_enabled.status_code == 409
+
+    setup = client.post(
+        "/mfa/setup",
+        headers=auth_headers,
+        json={"password": "a-strong-test-password"},
+    )
+    secret = setup.json()["secret"]
+    code = generate_totp_code(secret, fixed_timestamp // 30)
+    assert client.post(
+        "/mfa/enable",
+        headers=auth_headers,
+        json={"code": code},
+    ).status_code == 200
+
+    wrong_password = client.post(
+        "/mfa/disable",
+        headers=auth_headers,
+        json={"password": "wrong-password", "code": code},
+    )
+    assert wrong_password.status_code == 401
 
 
 def test_login_has_same_error_for_unknown_user_and_wrong_password(client):

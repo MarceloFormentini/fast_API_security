@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     JWT_KEYS: dict[str, SecretStr] = Field(default_factory=dict)
     JWT_ACTIVE_KEY_ID: str = "primary"
     JWT_ACCEPT_LEGACY_TOKENS: bool = True
+    MFA_ENCRYPTION_KEY: SecretStr | None = None
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=15, gt=0, le=1440)
     REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=30, gt=0, le=30)
     SQLALCHEMY_DATABASE_URL: str = "sqlite:///./test.db"
@@ -43,6 +44,16 @@ class Settings(BaseSettings):
         secret = value.get_secret_value()
         if len(secret.encode("utf-8")) < 32:
             raise ValueError("SECRET_KEY must contain at least 32 bytes")
+        return value
+
+    @field_validator("MFA_ENCRYPTION_KEY")
+    @classmethod
+    def validate_mfa_encryption_key(
+        cls,
+        value: SecretStr | None,
+    ) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value().encode("utf-8")) < 32:
+            raise ValueError("MFA_ENCRYPTION_KEY must contain at least 32 bytes")
         return value
 
     @field_validator("JWT_ACTIVE_KEY_ID")

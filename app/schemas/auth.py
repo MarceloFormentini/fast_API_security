@@ -45,3 +45,35 @@ class SessionRead(BaseModel):
     expires_at: str
     client_ip: str | None
     user_agent: str | None
+
+
+class MFASetupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: str = Field(min_length=12, max_length=128)
+
+
+class MFAEnableRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+class MFADisableRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: str = Field(min_length=12, max_length=128)
+    code: str = Field(min_length=6, max_length=26)
+
+
+class MFASetupResponse(BaseModel):
+    secret: str
+    provisioning_uri: str
+
+
+class MFAStatus(BaseModel):
+    enabled: bool
+
+
+class MFARecoveryCodes(BaseModel):
+    recovery_codes: list[str]

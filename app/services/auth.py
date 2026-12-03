@@ -3,12 +3,21 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import update
+from sqlalchemy import delete, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.authorization import assign_role, ensure_default_authorization
 from app.core.config import settings
+from app.core.mfa import (
+    decrypt_totp_secret,
+    encrypt_totp_secret,
+    generate_recovery_codes,
+    generate_totp_secret,
+    hash_recovery_code,
+    totp_provisioning_uri,
+    verify_totp_code,
+)
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -18,7 +27,7 @@ from app.core.security import (
     password_needs_rehash,
     verify_password,
 )
-from app.models.auth_session import AuthSession, RefreshToken
+from app.models.auth_session import AuthSession, MFARecoveryCode, RefreshToken
 from app.models.user import User
 from app.repositories.user import UserRepository
 from app.schemas.auth import Token, UserCreate
@@ -70,6 +79,7 @@ class AuthService:
         password: str,
         client_ip: str | None = None,
         user_agent: str | None = None,
+        mfa_code: str | None = None,
     ) -> Token:
         normalized_username = username.strip().casefold()
         user = self.repository.get_by_username(db, normalized_username)
@@ -81,6 +91,9 @@ class AuthService:
         if user is None or not user.is_active or not password_is_valid:
             logger.warning("Authentication failed")
             raise HTTPException(status_code=401, detail="Invalid credentials")
+
+        if user.mfa_enabled:
+            self._consume_mfa_code(db, user, mfa_code)
 
         if password_needs_rehash(password_hash):
             self.repository.update_password_hash(db, user, hash_password(password))
@@ -115,6 +128,70 @@ class AuthService:
         )
         db.commit()
         return self._token_response(user.id, session_id, raw_refresh_token)
+
+    def setup_mfa(self, db: Session, user: User, password: str) -> tuple[str, str]:
+        if not verify_password(password, user.hashed_password):
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        if user.mfa_enabled:
+            raise HTTPException(status_code=409, detail="MFA is already enabled")
+
+        secret = generate_totp_secret()
+        user.mfa_secret = encrypt_totp_secret(secret)
+        user.mfa_last_counter = None
+        db.commit()
+        return secret, totp_provisioning_uri(secret, user.username)
+
+    def enable_mfa(self, db: Session, user: User, code: str) -> list[str]:
+        if user.mfa_enabled:
+            raise HTTPException(status_code=409, detail="MFA is already enabled")
+        if user.mfa_secret is None:
+            raise HTTPException(status_code=409, detail="Start MFA setup first")
+
+        secret = decrypt_totp_secret(user.mfa_secret)
+        counter = verify_totp_code(secret, code)
+        if counter is None:
+            raise HTTPException(status_code=400, detail="Invalid MFA code")
+
+        recovery_codes = generate_recovery_codes()
+        db.execute(
+            delete(MFARecoveryCode).where(MFARecoveryCode.user_id == user.id)
+        )
+        user.mfa_enabled = True
+        user.mfa_last_counter = counter
+        for recovery_code in recovery_codes:
+            code_hash = hash_recovery_code(recovery_code)
+            if code_hash is None:
+                raise RuntimeError("Generated an invalid MFA recovery code")
+            db.add(
+                MFARecoveryCode(
+                    user_id=user.id,
+                    code_hash=code_hash,
+                    created_at=_utc_now(),
+                )
+            )
+        db.commit()
+        return recovery_codes
+
+    def disable_mfa(
+        self,
+        db: Session,
+        user: User,
+        password: str,
+        code: str,
+    ) -> None:
+        if not verify_password(password, user.hashed_password):
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        if not user.mfa_enabled:
+            raise HTTPException(status_code=409, detail="MFA is not enabled")
+
+        self._consume_mfa_code(db, user, code)
+        user.mfa_enabled = False
+        user.mfa_secret = None
+        user.mfa_last_counter = None
+        db.execute(
+            delete(MFARecoveryCode).where(MFARecoveryCode.user_id == user.id)
+        )
+        db.commit()
 
     def refresh(self, db: Session, raw_token: str) -> Token:
         now = _utc_now()
@@ -186,6 +263,48 @@ class AuthService:
             AuthSession.revoked_at.is_(None),
         ).update({"revoked_at": _utc_now()}, synchronize_session=False)
         db.commit()
+
+    @staticmethod
+    def _consume_mfa_code(db: Session, user: User, code: str | None) -> None:
+        if code is None or not code:
+            raise HTTPException(status_code=401, detail="MFA code required")
+
+        if len(code) == 6 and code.isdigit():
+            if user.mfa_secret is None:
+                raise RuntimeError("MFA is enabled without a stored TOTP secret")
+            secret = decrypt_totp_secret(user.mfa_secret)
+            counter = verify_totp_code(secret, code)
+            if counter is None:
+                raise HTTPException(status_code=401, detail="Invalid MFA code")
+
+            updated = db.execute(
+                update(User)
+                .where(
+                    User.id == user.id,
+                    or_(
+                        User.mfa_last_counter.is_(None),
+                        User.mfa_last_counter < counter,
+                    ),
+                )
+                .values(mfa_last_counter=counter)
+                .execution_options(synchronize_session=False)
+            )
+            if updated.rowcount != 1:
+                raise HTTPException(status_code=401, detail="Invalid MFA code")
+            user.mfa_last_counter = counter
+            return
+
+        code_hash = hash_recovery_code(code)
+        if code_hash is None:
+            raise HTTPException(status_code=401, detail="Invalid MFA code")
+        consumed = db.execute(
+            delete(MFARecoveryCode).where(
+                MFARecoveryCode.user_id == user.id,
+                MFARecoveryCode.code_hash == code_hash,
+            )
+        )
+        if consumed.rowcount != 1:
+            raise HTTPException(status_code=401, detail="Invalid MFA code")
 
     @staticmethod
     def _token_response(user_id: int, session_id: str, refresh_token: str) -> Token:

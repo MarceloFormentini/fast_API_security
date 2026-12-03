@@ -34,6 +34,15 @@ def test_valid_settings_parse_environment_and_secret():
     assert settings.ADMIN_USERNAME == "root_user"
 
 
+def test_mfa_encryption_key_must_be_at_least_32_bytes():
+    with pytest.raises(ValidationError, match="MFA_ENCRYPTION_KEY"):
+        Settings(
+            SECRET_KEY="s" * 40,
+            MFA_ENCRYPTION_KEY="too-short",
+            _env_file=None,
+        )
+
+
 def test_jwt_keyring_requires_active_key_and_strong_keys():
     settings = Settings(
         JWT_KEYS={"active": "a" * 40, "previous": "b" * 40},

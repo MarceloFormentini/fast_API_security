@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from ipaddress import ip_address, ip_network
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
@@ -17,7 +17,19 @@ from app.db.session import get_db
 from app.models.auth_session import AuthSession
 from app.models.user import User
 from app.repositories.user import UserRepository
-from app.schemas.auth import RefreshRequest, SessionRead, Token, UserCreate, UserRead
+from app.schemas.auth import (
+    MFAEnableRequest,
+    MFADisableRequest,
+    MFARecoveryCodes,
+    MFASetupRequest,
+    MFASetupResponse,
+    MFAStatus,
+    RefreshRequest,
+    SessionRead,
+    Token,
+    UserCreate,
+    UserRead,
+)
 from app.services.auth import AuthService
 
 router = APIRouter()
@@ -104,6 +116,7 @@ def register(
 def login(
     request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
+    mfa_code: str | None = Form(default=None),
     db: Session = Depends(get_db),
 ) -> Token:
     client_ip = _client_ip(request)
@@ -129,8 +142,55 @@ def login(
         form_data.password,
         client_ip=client_ip,
         user_agent=request.headers.get("user-agent"),
+        mfa_code=mfa_code,
     )
     return access_token
+
+
+@router.get("/mfa", response_model=MFAStatus)
+def get_mfa_status(
+    context: AuthContext = Depends(get_current_auth_context),
+) -> MFAStatus:
+    return MFAStatus(enabled=context.user.mfa_enabled)
+
+
+@router.post("/mfa/setup", response_model=MFASetupResponse)
+def setup_mfa(
+    credentials: MFASetupRequest,
+    context: AuthContext = Depends(get_current_auth_context),
+    db: Session = Depends(get_db),
+) -> MFASetupResponse:
+    secret, provisioning_uri = auth_service.setup_mfa(
+        db,
+        context.user,
+        credentials.password,
+    )
+    return MFASetupResponse(secret=secret, provisioning_uri=provisioning_uri)
+
+
+@router.post("/mfa/enable", response_model=MFARecoveryCodes)
+def enable_mfa(
+    credentials: MFAEnableRequest,
+    context: AuthContext = Depends(get_current_auth_context),
+    db: Session = Depends(get_db),
+) -> MFARecoveryCodes:
+    recovery_codes = auth_service.enable_mfa(db, context.user, credentials.code)
+    return MFARecoveryCodes(recovery_codes=recovery_codes)
+
+
+@router.post("/mfa/disable", status_code=204)
+def disable_mfa(
+    credentials: MFADisableRequest,
+    context: AuthContext = Depends(get_current_auth_context),
+    db: Session = Depends(get_db),
+) -> Response:
+    auth_service.disable_mfa(
+        db,
+        context.user,
+        credentials.password,
+        credentials.code,
+    )
+    return Response(status_code=204)
 
 
 @router.post("/refresh", response_model=Token)

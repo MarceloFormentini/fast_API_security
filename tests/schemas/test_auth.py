@@ -1,7 +1,13 @@
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.auth import Token, UserCreate, UserRead
+from app.schemas.auth import (
+    MFAEnableRequest,
+    MFADisableRequest,
+    Token,
+    UserCreate,
+    UserRead,
+)
 
 
 def test_user_create_normalizes_valid_usernames():
@@ -49,3 +55,20 @@ def test_token_defaults_to_bearer():
         expires_in=900,
     )
     assert token.token_type == "bearer"
+
+
+def test_mfa_requests_validate_code_shape_and_reject_extra_fields():
+    assert MFAEnableRequest(code="123456").code == "123456"
+    assert MFADisableRequest(
+        password="a-strong-test-password",
+        code="ABCD-EF01-2345-6789-ABCD",
+    ).code
+
+    with pytest.raises(ValidationError):
+        MFAEnableRequest(code="12345")
+    with pytest.raises(ValidationError):
+        MFADisableRequest(
+            password="a-strong-test-password",
+            code="123456",
+            unexpected=True,
+        )
