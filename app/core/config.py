@@ -1,6 +1,7 @@
+import re
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,7 +12,10 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    SECRET_KEY: SecretStr
+    SECRET_KEY: SecretStr | None = None
+    JWT_KEYS: dict[str, SecretStr] = Field(default_factory=dict)
+    JWT_ACTIVE_KEY_ID: str = "primary"
+    JWT_ACCEPT_LEGACY_TOKENS: bool = True
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=15, gt=0, le=1440)
     REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=30, gt=0, le=30)
     SQLALCHEMY_DATABASE_URL: str = "sqlite:///./test.db"
@@ -31,11 +35,42 @@ class Settings(BaseSettings):
 
     @field_validator("SECRET_KEY")
     @classmethod
-    def validate_secret_key(cls, value: SecretStr) -> SecretStr:
+    def validate_secret_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
         secret = value.get_secret_value()
         if len(secret.encode("utf-8")) < 32:
             raise ValueError("SECRET_KEY must contain at least 32 bytes")
         return value
+
+    @field_validator("JWT_ACTIVE_KEY_ID")
+    @classmethod
+    def validate_active_key_id(cls, value: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", value):
+            raise ValueError(
+                "JWT_ACTIVE_KEY_ID must contain 1-64 letters, digits, dots, "
+                "underscores, or hyphens"
+            )
+        return value
+
+    @field_validator("JWT_KEYS")
+    @classmethod
+    def validate_jwt_keys(cls, value: dict[str, SecretStr]) -> dict[str, SecretStr]:
+        for key_id, key in value.items():
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", key_id):
+                raise ValueError(f"Invalid JWT key ID: {key_id!r}")
+            if len(key.get_secret_value().encode("utf-8")) < 32:
+                raise ValueError(f"JWT key {key_id!r} must contain at least 32 bytes")
+        return value
+
+    @model_validator(mode="after")
+    def validate_jwt_key_configuration(self) -> "Settings":
+        if self.JWT_KEYS:
+            if self.JWT_ACTIVE_KEY_ID not in self.JWT_KEYS:
+                raise ValueError("JWT_ACTIVE_KEY_ID must exist in JWT_KEYS")
+        elif self.SECRET_KEY is None:
+            raise ValueError("Configure JWT_KEYS or SECRET_KEY")
+        return self
 
     @field_validator("ADMIN_USERNAME")
     @classmethod

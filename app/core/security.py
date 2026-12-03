@@ -49,11 +49,35 @@ def create_access_token(user_id: int, session_id: str) -> str:
         "iat": now,
         "exp": expires_at,
     }
+    if settings.JWT_KEYS:
+        signing_key = settings.JWT_KEYS[settings.JWT_ACTIVE_KEY_ID].get_secret_value()
+    elif settings.SECRET_KEY is not None:
+        signing_key = settings.SECRET_KEY.get_secret_value()
+    else:
+        raise RuntimeError("No JWT signing key is configured")
     return jwt.encode(
         payload,
-        settings.SECRET_KEY.get_secret_value(),
+        signing_key,
         algorithm="HS256",
+        headers={"kid": settings.JWT_ACTIVE_KEY_ID},
     )
+
+
+def get_access_token_verification_key(key_id: object) -> str:
+    if isinstance(key_id, str):
+        if settings.JWT_KEYS:
+            key = settings.JWT_KEYS.get(key_id)
+        elif key_id == settings.JWT_ACTIVE_KEY_ID:
+            key = settings.SECRET_KEY
+        else:
+            key = None
+        if key is not None:
+            return key.get_secret_value()
+    elif key_id is None and settings.JWT_ACCEPT_LEGACY_TOKENS:
+        if settings.SECRET_KEY is not None:
+            return settings.SECRET_KEY.get_secret_value()
+
+    raise jwt.InvalidTokenError("Unknown or missing JWT key ID")
 
 
 def create_refresh_token() -> str:

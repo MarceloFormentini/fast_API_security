@@ -7,6 +7,7 @@ import jwt
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.security import get_access_token_verification_key
 from app.db.session import get_db
 from app.models.auth_session import AuthSession
 from app.models.authorization import Permission, Role, role_permissions, user_roles
@@ -34,9 +35,11 @@ def get_current_auth_context(
     )
 
     try:
+        header = jwt.get_unverified_header(token)
+        verification_key = get_access_token_verification_key(header.get("kid"))
         payload = jwt.decode(
             token,
-            settings.SECRET_KEY.get_secret_value(),
+            verification_key,
             algorithms=["HS256"],
             issuer=settings.JWT_ISSUER,
             audience=settings.JWT_AUDIENCE,

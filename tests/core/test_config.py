@@ -34,6 +34,40 @@ def test_valid_settings_parse_environment_and_secret():
     assert settings.ADMIN_USERNAME == "root_user"
 
 
+def test_jwt_keyring_requires_active_key_and_strong_keys():
+    settings = Settings(
+        JWT_KEYS={"active": "a" * 40, "previous": "b" * 40},
+        JWT_ACTIVE_KEY_ID="active",
+        _env_file=None,
+    )
+
+    assert settings.JWT_ACTIVE_KEY_ID == "active"
+    assert set(settings.JWT_KEYS) == {"active", "previous"}
+
+
+def test_jwt_keyring_rejects_missing_active_key():
+    with pytest.raises(ValidationError, match="JWT_ACTIVE_KEY_ID must exist"):
+        Settings(
+            JWT_KEYS={"previous": "b" * 40},
+            JWT_ACTIVE_KEY_ID="active",
+            _env_file=None,
+        )
+
+
+def test_jwt_keyring_rejects_short_keys():
+    with pytest.raises(ValidationError, match="at least 32 bytes"):
+        Settings(
+            JWT_KEYS={"active": "short"},
+            JWT_ACTIVE_KEY_ID="active",
+            _env_file=None,
+        )
+
+
+def test_jwt_requires_legacy_secret_or_keyring():
+    with pytest.raises(ValidationError, match="Configure JWT_KEYS or SECRET_KEY"):
+        Settings(_env_file=None)
+
+
 @pytest.mark.parametrize("minutes", [0, -1, 1441])
 def test_invalid_token_lifetimes_are_rejected(minutes):
     with pytest.raises(ValidationError):

@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 import jwt
+from pydantic import SecretStr
 from starlette.requests import Request
 
 from app.core.config import settings
@@ -92,6 +93,9 @@ def test_login_returns_signed_token_with_required_claims(client):
     assert payload["sub"] == "1"
     assert payload["sid"]
     assert payload["aud"] == settings.JWT_AUDIENCE
+    assert jwt.get_unverified_header(response.json()["access_token"])["kid"] == (
+        settings.JWT_ACTIVE_KEY_ID
+    )
     assert len(response.json()["refresh_token"]) >= 64
 
 
@@ -169,6 +173,95 @@ def test_team_access_rejects_missing_or_wrong_audience(client, auth_headers):
         "/teams",
         headers={"Authorization": f"Bearer {missing_audience_token}"},
     ).status_code == 401
+
+
+def test_team_access_accepts_previous_key_during_rotation(
+    client,
+    auth_headers,
+    monkeypatch,
+):
+    current_token = auth_headers["Authorization"].removeprefix("Bearer ")
+    payload = jwt.decode(
+        current_token,
+        settings.SECRET_KEY.get_secret_value(),
+        algorithms=["HS256"],
+        issuer=settings.JWT_ISSUER,
+        audience=settings.JWT_AUDIENCE,
+    )
+    monkeypatch.setattr(
+        settings,
+        "JWT_KEYS",
+        {
+            "active": settings.SECRET_KEY,
+            "previous": SecretStr("p" * 40),
+        },
+    )
+    monkeypatch.setattr(settings, "JWT_ACTIVE_KEY_ID", "active")
+    previous_token = jwt.encode(
+        payload,
+        "p" * 40,
+        algorithm="HS256",
+        headers={"kid": "previous"},
+    )
+
+    response = client.get(
+        "/teams",
+        headers={"Authorization": f"Bearer {previous_token}"},
+    )
+
+    assert response.status_code == 200
+
+
+def test_team_access_rejects_unknown_key_id(client, auth_headers):
+    current_token = auth_headers["Authorization"].removeprefix("Bearer ")
+    payload = jwt.decode(
+        current_token,
+        settings.SECRET_KEY.get_secret_value(),
+        algorithms=["HS256"],
+        issuer=settings.JWT_ISSUER,
+        audience=settings.JWT_AUDIENCE,
+    )
+    token = jwt.encode(
+        payload,
+        settings.SECRET_KEY.get_secret_value(),
+        algorithm="HS256",
+        headers={"kid": "unknown"},
+    )
+
+    response = client.get(
+        "/teams",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_legacy_token_without_key_id_can_be_disabled(
+    client,
+    auth_headers,
+    monkeypatch,
+):
+    current_token = auth_headers["Authorization"].removeprefix("Bearer ")
+    payload = jwt.decode(
+        current_token,
+        settings.SECRET_KEY.get_secret_value(),
+        algorithms=["HS256"],
+        issuer=settings.JWT_ISSUER,
+        audience=settings.JWT_AUDIENCE,
+    )
+    token = jwt.encode(
+        payload,
+        settings.SECRET_KEY.get_secret_value(),
+        algorithm="HS256",
+    )
+    monkeypatch.setattr(settings, "JWT_ACCEPT_LEGACY_TOKENS", False)
+
+    response = client.get(
+        "/teams",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 401
 
 
 def test_deactivated_user_cannot_use_existing_token(

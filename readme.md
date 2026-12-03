@@ -41,19 +41,33 @@ pip install -r requirements-dev.txt
 Copy-Item .env.example .env
 ```
 
-Gere uma chave secreta aleatória e configure-a em `.env`:
+Para usar a configuração compatível com instalações atuais, gere uma chave secreta aleatória e configure-a em `.env`:
 
 ```powershell
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Cole o resultado no campo `SECRET_KEY`. A aplicação recusa chaves ausentes ou com menos de 32 bytes. Não versione `.env` nem compartilhe a chave.
+Cole o resultado no campo `SECRET_KEY`. A aplicação recusa chaves com menos de 32 bytes. Não versione `.env` nem compartilhe chaves.
+
+Para configurar um chaveiro e permitir rotação sem invalidar imediatamente tokens emitidos pela chave anterior, use `JWT_KEYS` como um objeto JSON de `kid` para segredo. Cada segredo deve ter pelo menos 32 bytes:
+
+```text
+JWT_KEYS={"2026-01":"<segredo-anterior>","2026-06":"<segredo-novo>"}
+JWT_ACTIVE_KEY_ID=2026-06
+```
+
+Gere cada segredo independentemente com `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Distribua o chaveiro contendo as chaves antiga e nova a todos os validadores antes de mudar `JWT_ACTIVE_KEY_ID`. Novos tokens serão assinados com a chave ativa e incluirão seu identificador `kid`; tokens com `kid` anterior continuarão válidos enquanto essa chave permanecer em `JWT_KEYS`.
+
+`SECRET_KEY` é opcional quando `JWT_KEYS` está configurado. Se definido, serve para validar tokens emitidos antes da adoção de `kid`. `JWT_ACCEPT_LEGACY_TOKENS` controla essa compatibilidade e é `true` por padrão. Depois que os tokens sem `kid` expirarem, defina-o como `false` e remova o segredo legado.
 
 Configurações disponíveis:
 
 | Variável | Padrão | Finalidade |
 |---|---|---|
-| `SECRET_KEY` | Obrigatória | Assinatura dos JWTs |
+| `SECRET_KEY` | Obrigatória se `JWT_KEYS` não estiver configurado | Chave HS256 legada/compatível; usada também para tokens antigos sem `kid` |
+| `JWT_KEYS` | Vazio | Mapa JSON de `kid` para chaves HS256, usado para assinatura e validação durante rotação |
+| `JWT_ACTIVE_KEY_ID` | `primary` | `kid` da chave usada para assinar novos tokens |
+| `JWT_ACCEPT_LEGACY_TOKENS` | `true` | Aceita temporariamente tokens assinados com `SECRET_KEY` e sem `kid` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Validade do token de acesso, máximo de 24 horas |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Validade absoluta da sessão e do refresh token, máximo de 30 dias |
 | `SQLALCHEMY_DATABASE_URL` | `sqlite:///./test.db` | Banco de dados |
@@ -122,7 +136,7 @@ O nome de usuário é normalizado para minúsculas e aceita de 3 a 50 caracteres
 
 ### Login
 
-`POST /login` com dados `application/x-www-form-urlencoded` (`username` e `password`). A resposta contém um JWT de acesso (15 minutos por padrão) e um refresh token aleatório opaco. O JWT inclui `sub`, `sid`, `iss`, `aud`, `iat` e `exp`; o `aud` é definido por `JWT_AUDIENCE` e validado em todas as requisições. O refresh token não é um JWT.
+`POST /login` com dados `application/x-www-form-urlencoded` (`username` e `password`). A resposta contém um JWT de acesso (15 minutos por padrão) e um refresh token aleatório opaco. O JWT inclui `sub`, `sid`, `iss`, `aud`, `iat` e `exp`, além de `kid` no cabeçalho; o `aud` é definido por `JWT_AUDIENCE` e validado em todas as requisições. O refresh token não é um JWT.
 
 ### Renovação e sessões
 
@@ -155,7 +169,7 @@ Esses endpoints exigem `permissions.manage`. Essa permissão não pode ser remov
 ## Controles de segurança e limites conhecidos
 
 - Senhas usam bcrypt com fator de custo 12. O algoritmo limita a entrada a 72 bytes, restrição validada antes do hashing.
-- JWTs de acesso aceitam somente HS256, exigem emissor, audiência e claims temporais, duram 15 minutos por padrão e estão vinculados a uma sessão revogável.
+- JWTs de acesso aceitam somente HS256, exigem emissor, audiência e claims temporais, duram 15 minutos por padrão e estão vinculados a uma sessão revogável. O cabeçalho `kid` escolhe a chave do chaveiro; chaves desconhecidas são rejeitadas.
 - O login aplica limites independentes por IP e usuário, além de um limite agregado por IP contra password spraying. Os contadores são configuráveis e permanecem limitados em quantidade por processo.
 - `TRUSTED_PROXY_IPS` aceita IPs ou redes CIDR separados por vírgula. Na cadeia `X-Forwarded-For`, o último endereço não confiável só é usado quando o IP direto da conexão está nessa lista.
 - Refresh tokens aleatórios são armazenados somente como hashes, rotacionados em cada uso e invalidados por sessão, por usuário ou após detecção de reutilização. Cada refresh token consumido é mantido para detectar replay durante a vida da sessão.
