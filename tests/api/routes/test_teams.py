@@ -1,3 +1,6 @@
+from app.core.config import settings
+
+
 def test_team_routes_require_authentication(client):
     assert client.get("/teams").status_code == 401
     assert client.post(
@@ -105,3 +108,14 @@ def test_development_docs_are_available_without_api_csp(client):
 
     assert response.status_code == 200
     assert "Content-Security-Policy" not in response.headers
+
+
+def test_production_security_policy_disables_cors_and_sets_hsts(client, monkeypatch):
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+
+    response = client.get("/teams")
+
+    assert "Access-Control-Allow-Origin" not in response.headers
+    assert response.headers["Strict-Transport-Security"] == (
+        "max-age=31536000; includeSubDomains"
+    )

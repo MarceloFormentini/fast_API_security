@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     LOGIN_RATE_WINDOW_SECONDS: int = Field(default=300, ge=1)
     PASSWORD_SPRAY_RATE_LIMIT: int = Field(default=30, ge=1)
     PASSWORD_SPRAY_WINDOW_SECONDS: int = Field(default=900, ge=1)
+    REFRESH_RATE_LIMIT: int = Field(default=30, ge=1)
+    REFRESH_RATE_WINDOW_SECONDS: int = Field(default=300, ge=1)
     RATE_LIMITER_MAX_KEYS: int = Field(default=10000, ge=100)
 
     @field_validator("SECRET_KEY")

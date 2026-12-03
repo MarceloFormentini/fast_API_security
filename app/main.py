@@ -25,6 +25,10 @@ async def add_security_headers(request: Request, call_next):
     response.headers["Permissions-Policy"] = (
         "camera=(), microphone=(), geolocation=()"
     )
+    if settings.is_production:
+        response.headers["Strict-Transport-Security"] = (
+            "max-age=31536000; includeSubDomains"
+        )
 
     docs_path = request.url.path.startswith(("/docs", "/redoc"))
     if not docs_path and request.url.path != "/openapi.json":

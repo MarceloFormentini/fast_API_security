@@ -31,6 +31,18 @@ def test_registration_normalizes_username_and_hides_password_hash(client):
     assert "hashed_password" not in response.json()
 
 
+def test_registration_reserves_configured_admin_username(client, monkeypatch):
+    monkeypatch.setattr(settings, "ADMIN_USERNAME", "root_admin")
+
+    response = client.post(
+        "/register",
+        json={"username": "Root_Admin", "password": "a-strong-test-password"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "This username is reserved"
+
+
 def test_registration_rejects_invalid_username_and_short_password(client):
     invalid_username = client.post(
         "/register",
@@ -175,6 +187,43 @@ def test_team_access_rejects_missing_or_wrong_audience(client, auth_headers):
     ).status_code == 401
 
 
+def test_team_access_rejects_missing_session_id_or_wrong_issuer(client, auth_headers):
+    access_token = auth_headers["Authorization"].removeprefix("Bearer ")
+    payload = jwt.decode(
+        access_token,
+        settings.SECRET_KEY.get_secret_value(),
+        algorithms=["HS256"],
+        issuer=settings.JWT_ISSUER,
+        audience=settings.JWT_AUDIENCE,
+    )
+
+    missing_sid = dict(payload)
+    missing_sid.pop("sid")
+    missing_sid_token = jwt.encode(
+        missing_sid,
+        settings.SECRET_KEY.get_secret_value(),
+        algorithm="HS256",
+        headers={"kid": settings.JWT_ACTIVE_KEY_ID},
+    )
+
+    wrong_issuer = {**payload, "iss": "another-issuer"}
+    wrong_issuer_token = jwt.encode(
+        wrong_issuer,
+        settings.SECRET_KEY.get_secret_value(),
+        algorithm="HS256",
+        headers={"kid": settings.JWT_ACTIVE_KEY_ID},
+    )
+
+    assert client.get(
+        "/teams",
+        headers={"Authorization": f"Bearer {missing_sid_token}"},
+    ).status_code == 401
+    assert client.get(
+        "/teams",
+        headers={"Authorization": f"Bearer {wrong_issuer_token}"},
+    ).status_code == 401
+
+
 def test_team_access_accepts_previous_key_during_rotation(
     client,
     auth_headers,
@@ -275,6 +324,24 @@ def test_deactivated_user_cannot_use_existing_token(
         db.commit()
 
     assert client.get("/teams", headers=auth_headers).status_code == 401
+
+
+def test_deactivated_user_cannot_login(client, db_session_factory):
+    assert client.post(
+        "/register",
+        json={"username": "inactive_login", "password": "a-strong-test-password"},
+    ).status_code == 201
+    with db_session_factory() as db:
+        user = db.query(User).filter_by(username="inactive_login").one()
+        user.is_active = False
+        db.commit()
+
+    response = client.post(
+        "/login",
+        data={"username": "inactive_login", "password": "a-strong-test-password"},
+    )
+
+    assert response.status_code == 401
 
 
 def test_login_rate_limit_returns_retry_after(client):

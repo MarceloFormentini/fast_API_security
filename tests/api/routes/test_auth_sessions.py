@@ -1,4 +1,5 @@
 from app.core.security import hash_refresh_token
+from app.core.config import settings
 from app.models.auth_session import AuthSession, RefreshToken
 
 
@@ -137,3 +138,70 @@ def test_refresh_rejects_unknown_token_and_invalid_request(client):
         json={"refresh_token": "unknown-refresh-token-value-123456"},
     ).status_code == 401
     assert client.post("/refresh", json={"refresh_token": "short"}).status_code == 422
+
+
+def test_refresh_is_rate_limited(client, monkeypatch):
+    monkeypatch.setattr(settings, "REFRESH_RATE_LIMIT", 2)
+    monkeypatch.setattr(settings, "REFRESH_RATE_WINDOW_SECONDS", 300)
+
+    for _ in range(2):
+        assert client.post(
+            "/refresh",
+            json={"refresh_token": "unknown-refresh-token-value-123456"},
+        ).status_code == 401
+
+    limited = client.post(
+        "/refresh",
+        json={"refresh_token": "unknown-refresh-token-value-123456"},
+    )
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0
+
+
+def test_user_cannot_revoke_another_users_session(client):
+    first = _login(client, "session_owner", "Owner Device")
+    second_registration = client.post(
+        "/register",
+        json={"username": "session_other", "password": "a-strong-test-password"},
+    )
+    assert second_registration.status_code == 201
+    second_login = client.post(
+        "/login",
+        data={"username": "session_other", "password": "a-strong-test-password"},
+    )
+    assert second_login.status_code == 200
+    second = second_login.json()
+    other_sessions = client.get(
+        "/sessions",
+        headers={"Authorization": f"Bearer {second['access_token']}"},
+    )
+    assert other_sessions.status_code == 200
+    other_session_id = other_sessions.json()[0]["id"]
+
+    revoke = client.delete(
+        f"/sessions/{other_session_id}",
+        headers={"Authorization": f"Bearer {first['access_token']}"},
+    )
+    assert revoke.status_code == 204
+    assert client.get(
+        "/teams",
+        headers={"Authorization": f"Bearer {second['access_token']}"},
+    ).status_code == 200
+
+
+def test_refresh_is_rate_limited(client, monkeypatch):
+    monkeypatch.setattr("app.api.routes.auth.settings.REFRESH_RATE_LIMIT", 2)
+    monkeypatch.setattr("app.api.routes.auth.settings.REFRESH_RATE_WINDOW_SECONDS", 300)
+
+    for _ in range(2):
+        assert client.post(
+            "/refresh",
+            json={"refresh_token": "unknown-refresh-token-value-123456"},
+        ).status_code == 401
+
+    limited = client.post(
+        "/refresh",
+        json={"refresh_token": "unknown-refresh-token-value-123456"},
+    )
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0

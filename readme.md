@@ -83,9 +83,16 @@ Configurações disponíveis:
 | `LOGIN_RATE_WINDOW_SECONDS` | `300` | Janela dos limites por IP e usuário |
 | `PASSWORD_SPRAY_RATE_LIMIT` | `30` | Número máximo de tentativas de login por IP na proteção contra password spraying |
 | `PASSWORD_SPRAY_WINDOW_SECONDS` | `900` | Janela da proteção contra password spraying |
+| `REFRESH_RATE_LIMIT` | `30` | Número máximo de tentativas de refresh por IP na janela |
+| `REFRESH_RATE_WINDOW_SECONDS` | `300` | Janela do limite de refresh por IP |
 | `RATE_LIMITER_MAX_KEYS` | `10000` | Número máximo de chaves mantidas por cada limitador em memória |
 
 O cadastro público está desligado por padrão. Habilite-o apenas se esse for o fluxo esperado; em produção, prefira criação de contas por convite ou por uma operação administrativa autenticada.
+Quando `ADMIN_USERNAME` estiver configurado, esse username é reservado no cadastro público. Ele só recebe o papel `admin` após uma autenticação válida.
+
+### Limitação de taxa em produção
+
+Os limitadores de cadastro, login, password spraying e refresh são armazenados em memória dentro de cada processo. Em execução com apenas um worker são suficientes para esta referência; com múltiplos workers ou instâncias, use um proxy ou balanceador com limitação compartilhada, ou substitua `InMemoryRateLimiter` por um backend distribuído antes de expor a API publicamente.
 
 ## Banco de dados
 

@@ -41,6 +41,12 @@ class AuthService:
         self.repository = repository
 
     def register(self, db: Session, user_data: UserCreate) -> User:
+        if settings.ADMIN_USERNAME and user_data.username.casefold() == settings.ADMIN_USERNAME:
+            raise HTTPException(
+                status_code=403,
+                detail="This username is reserved",
+            )
+
         if self.repository.get_by_username(db, user_data.username):
             raise HTTPException(status_code=409, detail="Username already registered")
 

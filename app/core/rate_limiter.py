@@ -70,3 +70,4 @@ class InMemoryRateLimiter:
 registration_rate_limiter = InMemoryRateLimiter(settings.RATE_LIMITER_MAX_KEYS)
 login_rate_limiter = InMemoryRateLimiter(settings.RATE_LIMITER_MAX_KEYS)
 password_spray_rate_limiter = InMemoryRateLimiter(settings.RATE_LIMITER_MAX_KEYS)
+refresh_rate_limiter = InMemoryRateLimiter(settings.RATE_LIMITER_MAX_KEYS)

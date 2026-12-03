@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.core.rate_limiter import (
     login_rate_limiter,
     password_spray_rate_limiter,
+    refresh_rate_limiter,
     registration_rate_limiter,
 )
 from app.db.session import get_db
@@ -135,8 +136,14 @@ def login(
 @router.post("/refresh", response_model=Token)
 def refresh(
     credentials: RefreshRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> Token:
+    refresh_rate_limiter.check(
+        f"refresh:ip:{_client_ip(request)}",
+        limit=settings.REFRESH_RATE_LIMIT,
+        window_seconds=settings.REFRESH_RATE_WINDOW_SECONDS,
+    )
     return auth_service.refresh(db, credentials.refresh_token)
 
 
