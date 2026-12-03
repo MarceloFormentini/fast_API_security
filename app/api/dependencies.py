@@ -39,7 +39,8 @@ def get_current_auth_context(
             settings.SECRET_KEY.get_secret_value(),
             algorithms=["HS256"],
             issuer=settings.JWT_ISSUER,
-            options={"require": ["exp", "iat", "iss", "sub"]},
+            audience=settings.JWT_AUDIENCE,
+            options={"require": ["exp", "iat", "iss", "sub", "aud"]},
         )
         user_id = int(payload["sub"])
         session_id = str(payload["sid"])

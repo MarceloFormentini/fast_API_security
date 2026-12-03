@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=30, gt=0, le=30)
     SQLALCHEMY_DATABASE_URL: str = "sqlite:///./test.db"
     JWT_ISSUER: str = "fast-api-security"
+    JWT_AUDIENCE: str = "fast-api-security-api"
     ENVIRONMENT: Literal["development", "production", "test"] = "development"
     ALLOW_PUBLIC_REGISTRATION: bool = False
     ADMIN_USERNAME: str | None = None

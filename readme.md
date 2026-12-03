@@ -58,6 +58,7 @@ Configurações disponíveis:
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Validade absoluta da sessão e do refresh token, máximo de 30 dias |
 | `SQLALCHEMY_DATABASE_URL` | `sqlite:///./test.db` | Banco de dados |
 | `JWT_ISSUER` | `fast-api-security` | Emissor validado nos tokens |
+| `JWT_AUDIENCE` | `fast-api-security-api` | Serviço destinatário dos tokens de acesso, exigido durante a validação |
 | `ENVIRONMENT` | `development` | Em `production`, desabilita a documentação |
 | `ALLOW_PUBLIC_REGISTRATION` | `false` | Habilita ou não o cadastro público |
 | `ADMIN_USERNAME` | Não definido | Username previamente provisionado que receberá o papel `admin` após autenticação válida |
@@ -121,7 +122,7 @@ O nome de usuário é normalizado para minúsculas e aceita de 3 a 50 caracteres
 
 ### Login
 
-`POST /login` com dados `application/x-www-form-urlencoded` (`username` e `password`). A resposta contém um JWT de acesso (15 minutos por padrão) e um refresh token aleatório opaco. O JWT inclui `sub`, `sid`, `iss`, `iat` e `exp`; o refresh token não é um JWT.
+`POST /login` com dados `application/x-www-form-urlencoded` (`username` e `password`). A resposta contém um JWT de acesso (15 minutos por padrão) e um refresh token aleatório opaco. O JWT inclui `sub`, `sid`, `iss`, `aud`, `iat` e `exp`; o `aud` é definido por `JWT_AUDIENCE` e validado em todas as requisições. O refresh token não é um JWT.
 
 ### Renovação e sessões
 
@@ -154,7 +155,7 @@ Esses endpoints exigem `permissions.manage`. Essa permissão não pode ser remov
 ## Controles de segurança e limites conhecidos
 
 - Senhas usam bcrypt com fator de custo 12. O algoritmo limita a entrada a 72 bytes, restrição validada antes do hashing.
-- JWTs de acesso aceitam somente HS256, exigem emissor e claims temporais, duram 15 minutos por padrão e estão vinculados a uma sessão revogável.
+- JWTs de acesso aceitam somente HS256, exigem emissor, audiência e claims temporais, duram 15 minutos por padrão e estão vinculados a uma sessão revogável.
 - O login aplica limites independentes por IP e usuário, além de um limite agregado por IP contra password spraying. Os contadores são configuráveis e permanecem limitados em quantidade por processo.
 - `TRUSTED_PROXY_IPS` aceita IPs ou redes CIDR separados por vírgula. Na cadeia `X-Forwarded-For`, o último endereço não confiável só é usado quando o IP direto da conexão está nessa lista.
 - Refresh tokens aleatórios são armazenados somente como hashes, rotacionados em cada uso e invalidados por sessão, por usuário ou após detecção de reutilização. Cada refresh token consumido é mantido para detectar replay durante a vida da sessão.

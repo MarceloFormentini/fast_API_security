@@ -45,6 +45,7 @@ def create_access_token(user_id: int, session_id: str) -> str:
         "sub": str(user_id),
         "sid": session_id,
         "iss": settings.JWT_ISSUER,
+        "aud": settings.JWT_AUDIENCE,
         "iat": now,
         "exp": expires_at,
     }

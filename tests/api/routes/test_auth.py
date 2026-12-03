@@ -86,10 +86,12 @@ def test_login_returns_signed_token_with_required_claims(client):
         settings.SECRET_KEY.get_secret_value(),
         algorithms=["HS256"],
         issuer=settings.JWT_ISSUER,
-        options={"require": ["exp", "iat", "iss", "sub"]},
+        audience=settings.JWT_AUDIENCE,
+        options={"require": ["exp", "iat", "iss", "sub", "aud"]},
     )
     assert payload["sub"] == "1"
     assert payload["sid"]
+    assert payload["aud"] == settings.JWT_AUDIENCE
     assert len(response.json()["refresh_token"]) >= 64
 
 
@@ -133,6 +135,40 @@ def test_team_access_rejects_malformed_and_expired_tokens(client):
     )
 
     assert malformed.status_code == expired.status_code == 401
+
+
+def test_team_access_rejects_missing_or_wrong_audience(client, auth_headers):
+    access_token = auth_headers["Authorization"].removeprefix("Bearer ")
+    payload = jwt.decode(
+        access_token,
+        settings.SECRET_KEY.get_secret_value(),
+        algorithms=["HS256"],
+        issuer=settings.JWT_ISSUER,
+        audience=settings.JWT_AUDIENCE,
+    )
+
+    wrong_audience = {**payload, "aud": "another-application"}
+    wrong_audience_token = jwt.encode(
+        wrong_audience,
+        settings.SECRET_KEY.get_secret_value(),
+        algorithm="HS256",
+    )
+    missing_audience = dict(payload)
+    missing_audience.pop("aud")
+    missing_audience_token = jwt.encode(
+        missing_audience,
+        settings.SECRET_KEY.get_secret_value(),
+        algorithm="HS256",
+    )
+
+    assert client.get(
+        "/teams",
+        headers={"Authorization": f"Bearer {wrong_audience_token}"},
+    ).status_code == 401
+    assert client.get(
+        "/teams",
+        headers={"Authorization": f"Bearer {missing_audience_token}"},
+    ).status_code == 401
 
 
 def test_deactivated_user_cannot_use_existing_token(
