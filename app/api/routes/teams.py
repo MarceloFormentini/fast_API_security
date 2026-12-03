@@ -1,11 +1,16 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import AuthContext, require_permission
+from app.api.dependencies import (
+    AuthContext,
+    get_current_auth_context,
+    require_permission,
+)
 from app.db.session import get_db
 from app.models.team import Team
 from app.repositories.team import TeamRepository
 from app.schemas.team import TeamCreate, TeamRead
+from app.services.audit import record_audit_event
 from app.services.team import TeamService
 
 router = APIRouter(
@@ -23,10 +28,20 @@ team_service = TeamService(TeamRepository())
 )
 def create_team(
     team: TeamCreate,
+    request: Request,
     db: Session = Depends(get_db),
-    context: AuthContext = Depends(require_permission("teams.create")),
+    context: AuthContext = Depends(get_current_auth_context),
 ) -> Team:
-    return team_service.create_team(db, team, owner_id=context.user.id)
+    created_team = team_service.create_team(db, team, owner_id=context.user.id)
+    record_audit_event(
+        db,
+        request,
+        "team.created",
+        "success",
+        user_id=context.user.id,
+        details={"team_id": created_team.id},
+    )
+    return created_team
 
 
 @router.get(

@@ -1,5 +1,4 @@
 from datetime import datetime, timezone
-from ipaddress import ip_address, ip_network
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
@@ -14,8 +13,9 @@ from app.core.rate_limiter import (
     refresh_rate_limiter,
     registration_rate_limiter,
 )
+from app.core.security import hash_refresh_token
 from app.db.session import get_db
-from app.models.auth_session import AuthSession
+from app.models.auth_session import AuthSession, PasswordResetToken, RefreshToken
 from app.models.user import User
 from app.repositories.user import UserRepository
 from app.schemas.auth import (
@@ -35,69 +35,12 @@ from app.schemas.auth import (
     UserCreate,
     UserRead,
 )
+from app.services.audit import record_audit_event
 from app.services.auth import AuthService
+from app.utils.request import get_client_ip as _client_ip
 
 router = APIRouter()
 auth_service = AuthService(UserRepository())
-
-
-def _client_ip(request: Request) -> str:
-    direct_ip = request.client.host if request.client else ""
-    if not direct_ip:
-        return "unknown"
-
-    trusted_proxy_entries = [
-        value.strip()
-        for value in settings.TRUSTED_PROXY_IPS.split(",")
-        if value.strip()
-    ]
-    try:
-        direct_address = ip_address(direct_ip)
-    except ValueError:
-        return direct_ip
-
-    trusted_direct_peer = False
-    for entry in trusted_proxy_entries:
-        try:
-            trusted_direct_peer = direct_address in ip_network(entry, strict=False)
-        except ValueError:
-            try:
-                trusted_direct_peer = direct_address == ip_address(entry)
-            except ValueError:
-                trusted_direct_peer = False
-        if trusted_direct_peer:
-            break
-    if not trusted_direct_peer:
-        return direct_ip
-
-    forwarded_for = request.headers.get("x-forwarded-for")
-    if not forwarded_for:
-        return direct_ip
-
-    for candidate in reversed(
-        [value.strip() for value in forwarded_for.split(",")]
-    ):
-        try:
-            candidate_address = ip_address(candidate)
-        except ValueError:
-            continue
-        candidate_is_trusted = False
-        for entry in trusted_proxy_entries:
-            try:
-                candidate_is_trusted = candidate_address in ip_network(
-                    entry,
-                    strict=False,
-                )
-            except ValueError:
-                try:
-                    candidate_is_trusted = candidate_address == ip_address(entry)
-                except ValueError:
-                    candidate_is_trusted = False
-            if candidate_is_trusted:
-                break
-        if not candidate_is_trusted:
-            return candidate
-    return direct_ip
 
 
 @router.post("/register", response_model=UserRead, status_code=201)
@@ -114,7 +57,15 @@ def register(
         limit=settings.REGISTRATION_RATE_LIMIT,
         window_seconds=settings.REGISTRATION_RATE_WINDOW_SECONDS,
     )
-    return auth_service.register(db, user)
+    created_user = auth_service.register(db, user)
+    record_audit_event(
+        db,
+        request,
+        "identity.user.created",
+        "success",
+        user_id=created_user.id,
+    )
+    return created_user
 
 
 @router.post("/login", response_model=Token)
@@ -125,29 +76,55 @@ def login(
     db: Session = Depends(get_db),
 ) -> Token:
     client_ip = _client_ip(request)
-    login_rate_limiter.check(
-        f"login:ip:{client_ip}",
-        limit=settings.LOGIN_RATE_LIMIT,
-        window_seconds=settings.LOGIN_RATE_WINDOW_SECONDS,
-    )
-    login_rate_limiter.check(
-        f"login:user:{form_data.username.strip().casefold()}",
-        limit=settings.LOGIN_RATE_LIMIT,
-        window_seconds=settings.LOGIN_RATE_WINDOW_SECONDS,
-    )
-    password_spray_rate_limiter.check(
-        f"login-spray:ip:{client_ip}",
-        limit=settings.PASSWORD_SPRAY_RATE_LIMIT,
-        window_seconds=settings.PASSWORD_SPRAY_WINDOW_SECONDS,
-    )
+    try:
+        login_rate_limiter.check(
+            f"login:ip:{client_ip}",
+            limit=settings.LOGIN_RATE_LIMIT,
+            window_seconds=settings.LOGIN_RATE_WINDOW_SECONDS,
+        )
+        login_rate_limiter.check(
+            f"login:user:{form_data.username.strip().casefold()}",
+            limit=settings.LOGIN_RATE_LIMIT,
+            window_seconds=settings.LOGIN_RATE_WINDOW_SECONDS,
+        )
+        password_spray_rate_limiter.check(
+            f"login-spray:ip:{client_ip}",
+            limit=settings.PASSWORD_SPRAY_RATE_LIMIT,
+            window_seconds=settings.PASSWORD_SPRAY_WINDOW_SECONDS,
+        )
+        access_token = auth_service.authenticate(
+            db,
+            form_data.username,
+            form_data.password,
+            client_ip=client_ip,
+            user_agent=request.headers.get("user-agent"),
+            mfa_code=mfa_code,
+        )
+    except HTTPException:
+        db.rollback()
+        failed_user = auth_service.repository.get_by_username(
+            db,
+            form_data.username.strip().casefold(),
+        )
+        record_audit_event(
+            db,
+            request,
+            "auth.login",
+            "failure",
+            user_id=failed_user.id if failed_user else None,
+        )
+        raise
 
-    access_token = auth_service.authenticate(
+    authenticated_user = auth_service.repository.get_by_username(
         db,
-        form_data.username,
-        form_data.password,
-        client_ip=client_ip,
-        user_agent=request.headers.get("user-agent"),
-        mfa_code=mfa_code,
+        form_data.username.strip().casefold(),
+    )
+    record_audit_event(
+        db,
+        request,
+        "auth.login",
+        "success",
+        user_id=authenticated_user.id if authenticated_user else None,
     )
     return access_token
 
@@ -160,6 +137,7 @@ def login(
 @router.post("/change-password", response_model=None, status_code=204)
 def change_password(
     credentials: PasswordChangeRequest,
+    request: Request,
     context: AuthContext = Depends(get_current_auth_context),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -170,12 +148,30 @@ def change_password(
             status_code=422,
             detail="Current and new passwords are required",
         )
-    auth_service.change_password(
+    try:
+        auth_service.change_password(
+            db,
+            context.user,
+            current_password,
+            new_password,
+            credentials.mfa_code,
+        )
+    except HTTPException:
+        db.rollback()
+        record_audit_event(
+            db,
+            request,
+            "auth.password.change",
+            "failure",
+            user_id=context.user.id,
+        )
+        raise
+    record_audit_event(
         db,
-        context.user,
-        current_password,
-        new_password,
-        credentials.mfa_code,
+        request,
+        "auth.password.change",
+        "success",
+        user_id=context.user.id,
     )
     return Response(status_code=204)
 
@@ -195,7 +191,18 @@ def request_password_reset(
     if credentials.username is None:
         raise HTTPException(status_code=422, detail="Username is required")
 
+    user = auth_service.repository.get_by_username(
+        db,
+        credentials.username.strip().casefold(),
+    )
     reset_token = auth_service.request_password_reset(db, credentials.username)
+    record_audit_event(
+        db,
+        request,
+        "auth.password_reset.requested",
+        "success",
+        user_id=user.id if user else None,
+    )
     response_token = reset_token if not settings.is_production else None
     return PasswordResetResponse(
         message="If the account exists, password reset instructions were sent",
@@ -207,12 +214,37 @@ def request_password_reset(
 @router.post("/reset-password", response_model=None, status_code=204)
 def confirm_password_reset(
     credentials: PasswordResetConfirm,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> Response:
     new_password = credentials.new_password or credentials.password
     if new_password is None:
         raise HTTPException(status_code=422, detail="New password is required")
-    auth_service.confirm_password_reset(db, credentials.token, new_password)
+    token_hash = hash_refresh_token(credentials.token)
+    reset_user_id = (
+        db.query(PasswordResetToken.user_id)
+        .filter(PasswordResetToken.token_hash == token_hash)
+        .scalar()
+    )
+    try:
+        auth_service.confirm_password_reset(db, credentials.token, new_password)
+    except HTTPException:
+        db.rollback()
+        record_audit_event(
+            db,
+            request,
+            "auth.password.reset",
+            "failure",
+            user_id=reset_user_id,
+        )
+        raise
+    record_audit_event(
+        db,
+        request,
+        "auth.password.reset",
+        "success",
+        user_id=reset_user_id,
+    )
     return Response(status_code=204)
 
 
@@ -240,24 +272,62 @@ def setup_mfa(
 @router.post("/mfa/enable", response_model=MFARecoveryCodes)
 def enable_mfa(
     credentials: MFAEnableRequest,
+    request: Request,
     context: AuthContext = Depends(get_current_auth_context),
     db: Session = Depends(get_db),
 ) -> MFARecoveryCodes:
-    recovery_codes = auth_service.enable_mfa(db, context.user, credentials.code)
+    try:
+        recovery_codes = auth_service.enable_mfa(db, context.user, credentials.code)
+    except HTTPException:
+        db.rollback()
+        record_audit_event(
+            db,
+            request,
+            "auth.mfa.enable",
+            "failure",
+            user_id=context.user.id,
+        )
+        raise
+    record_audit_event(
+        db,
+        request,
+        "auth.mfa.enable",
+        "success",
+        user_id=context.user.id,
+    )
     return MFARecoveryCodes(recovery_codes=recovery_codes)
 
 
 @router.post("/mfa/disable", status_code=204)
 def disable_mfa(
     credentials: MFADisableRequest,
+    request: Request,
     context: AuthContext = Depends(get_current_auth_context),
     db: Session = Depends(get_db),
 ) -> Response:
-    auth_service.disable_mfa(
+    try:
+        auth_service.disable_mfa(
+            db,
+            context.user,
+            credentials.password,
+            credentials.code,
+        )
+    except HTTPException:
+        db.rollback()
+        record_audit_event(
+            db,
+            request,
+            "auth.mfa.disable",
+            "failure",
+            user_id=context.user.id,
+        )
+        raise
+    record_audit_event(
         db,
-        context.user,
-        credentials.password,
-        credentials.code,
+        request,
+        "auth.mfa.disable",
+        "success",
+        user_id=context.user.id,
     )
     return Response(status_code=204)
 
@@ -268,29 +338,78 @@ def refresh(
     request: Request,
     db: Session = Depends(get_db),
 ) -> Token:
-    refresh_rate_limiter.check(
-        f"refresh:ip:{_client_ip(request)}",
-        limit=settings.REFRESH_RATE_LIMIT,
-        window_seconds=settings.REFRESH_RATE_WINDOW_SECONDS,
+    refresh_record = (
+        db.query(RefreshToken)
+        .filter(
+            RefreshToken.token_hash
+            == hash_refresh_token(credentials.refresh_token)
+        )
+        .first()
     )
-    return auth_service.refresh(db, credentials.refresh_token)
+    refresh_session = (
+        db.get(AuthSession, refresh_record.session_id)
+        if refresh_record is not None
+        else None
+    )
+    user_id = refresh_session.user_id if refresh_session is not None else None
+    try:
+        refresh_rate_limiter.check(
+            f"refresh:ip:{_client_ip(request)}",
+            limit=settings.REFRESH_RATE_LIMIT,
+            window_seconds=settings.REFRESH_RATE_WINDOW_SECONDS,
+        )
+        refreshed_tokens = auth_service.refresh(db, credentials.refresh_token)
+    except HTTPException:
+        db.rollback()
+        record_audit_event(
+            db,
+            request,
+            "auth.refresh",
+            "failure",
+            user_id=user_id,
+        )
+        raise
+    record_audit_event(
+        db,
+        request,
+        "auth.refresh",
+        "success",
+        user_id=user_id,
+    )
+    return refreshed_tokens
 
 
 @router.post("/logout", status_code=204)
 def logout(
+    request: Request,
     context: AuthContext = Depends(get_current_auth_context),
     db: Session = Depends(get_db),
 ) -> Response:
     auth_service.revoke_session(db, context.auth_session)
+    record_audit_event(
+        db,
+        request,
+        "auth.logout",
+        "success",
+        user_id=context.user.id,
+    )
     return Response(status_code=204)
 
 
 @router.post("/logout-all", status_code=204)
 def logout_all(
+    request: Request,
     context: AuthContext = Depends(get_current_auth_context),
     db: Session = Depends(get_db),
 ) -> Response:
     auth_service.revoke_all_sessions(db, context.user.id)
+    record_audit_event(
+        db,
+        request,
+        "auth.logout_all",
+        "success",
+        user_id=context.user.id,
+    )
     return Response(status_code=204)
 
 
@@ -327,6 +446,7 @@ def list_sessions(
 @router.delete("/sessions/{session_id}", status_code=204)
 def revoke_session(
     session_id: str,
+    request: Request,
     context: AuthContext = Depends(get_current_auth_context),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -336,4 +456,12 @@ def revoke_session(
     ).first()
     if auth_session is not None:
         auth_service.revoke_session(db, auth_session)
+        record_audit_event(
+            db,
+            request,
+            "auth.session.revoked",
+            "success",
+            user_id=context.user.id,
+            details={"session_id": auth_session.id},
+        )
     return Response(status_code=204)

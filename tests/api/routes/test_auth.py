@@ -8,6 +8,7 @@ from app.core.config import settings
 from app.core.mfa import generate_totp_code, verify_totp_code
 from app.api.routes.auth import _client_ip
 from app.models.auth_session import MFARecoveryCode
+from app.models.security_audit_log import SecurityAuditLog
 from app.models.user import User
 
 
@@ -230,6 +231,20 @@ def test_totp_setup_enable_login_recovery_and_disable(
     assert client.post("/login", data=login_data).status_code == 200
     with db_session_factory() as db:
         assert db.query(MFARecoveryCode).count() == 0
+        user = db.query(User).filter_by(username="test_user").one()
+        events = (
+            db.query(SecurityAuditLog)
+            .filter(SecurityAuditLog.user_id == user.id)
+            .filter(SecurityAuditLog.event_type.like("auth.mfa.%"))
+            .all()
+        )
+        assert [(event.event_type, event.result) for event in events] == [
+            ("auth.mfa.enable", "failure"),
+            ("auth.mfa.enable", "success"),
+            ("auth.mfa.disable", "success"),
+        ]
+        assert secret not in str(events)
+        assert all(code not in str(events) for code in recovery_codes)
 
 
 def test_mfa_disable_requires_password_and_enabled_mfa(
@@ -451,6 +466,7 @@ def test_team_access_rejects_unknown_key_id(client, auth_headers):
 def test_change_password_requires_current_password_and_revokes_sessions(
     client,
     auth_headers,
+    db_session_factory,
 ):
     response = client.post(
         "/password/change",
@@ -477,10 +493,20 @@ def test_change_password_requires_current_password_and_revokes_sessions(
         },
     ).status_code == 200
     assert client.get("/sessions", headers=auth_headers).status_code == 401
+    with db_session_factory() as db:
+        user = db.query(User).filter_by(username="test_user").one()
+        assert (
+            db.query(SecurityAuditLog.event_type, SecurityAuditLog.result)
+            .filter(SecurityAuditLog.user_id == user.id)
+            .filter(SecurityAuditLog.event_type == "auth.password.change")
+            .one()
+            == ("auth.password.change", "success")
+        )
 
 
 def test_password_reset_request_and_confirm(
     client,
+    db_session_factory,
 ):
     assert client.post(
         "/register",
@@ -528,6 +554,20 @@ def test_password_reset_request_and_confirm(
         },
     )
     assert reused.status_code == 400
+    with db_session_factory() as db:
+        user = db.query(User).filter_by(username="reset_user").one()
+        events = (
+            db.query(SecurityAuditLog)
+            .filter(SecurityAuditLog.event_type.startswith("auth.password"))
+            .all()
+        )
+        assert [(event.event_type, event.result) for event in events] == [
+            ("auth.password_reset.requested", "success"),
+            ("auth.password.reset", "success"),
+            ("auth.password.reset", "failure"),
+        ]
+        assert [event.user_id for event in events] == [user.id, user.id, None]
+        assert reset_token not in str(events)
 
 
 def test_legacy_token_without_key_id_can_be_disabled(

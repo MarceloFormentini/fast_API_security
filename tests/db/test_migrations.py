@@ -66,7 +66,12 @@ def test_migrations_create_schema_and_preserve_legacy_user(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         ).fetchall()
     }
-    assert {"auth_sessions", "refresh_tokens", "mfa_recovery_codes"} <= table_names
+    assert {
+        "auth_sessions",
+        "refresh_tokens",
+        "mfa_recovery_codes",
+        "security_audit_logs",
+    } <= table_names
     assert {"roles", "permissions", "role_permissions", "user_roles"} <= table_names
     team_columns = {
         row[1] for row in connection.execute("PRAGMA table_info(teams)").fetchall()

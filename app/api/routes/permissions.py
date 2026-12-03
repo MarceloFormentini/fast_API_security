@@ -1,8 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import require_permission
+from app.api.dependencies import (
+    AuthContext,
+    get_current_auth_context,
+    require_permission,
+)
 from app.db.session import get_db
 from app.models.authorization import (
     Permission,
@@ -17,6 +21,7 @@ from app.schemas.authorization import (
     RoleRead,
     UserRolesUpdate,
 )
+from app.services.audit import record_audit_event
 
 router = APIRouter(
     prefix="/permissions",
@@ -59,6 +64,8 @@ def list_roles(db: Session = Depends(get_db)) -> list[RoleRead]:
 def update_role_permissions(
     role_name: str,
     update_data: RolePermissionsUpdate,
+    request: Request,
+    context: AuthContext = Depends(get_current_auth_context),
     db: Session = Depends(get_db),
 ) -> RoleRead:
     role = db.query(Role).filter_by(name=role_name).one_or_none()
@@ -94,6 +101,17 @@ def update_role_permissions(
             )
         )
     db.commit()
+    record_audit_event(
+        db,
+        request,
+        "authorization.role_permissions.updated",
+        "success",
+        user_id=context.user.id,
+        details={
+            "role_name": role.name,
+            "permissions": sorted(names),
+        },
+    )
     return RoleRead(
         name=role.name,
         description=role.description,
@@ -105,6 +123,8 @@ def update_role_permissions(
 def update_user_roles(
     user_id: int,
     update_data: UserRolesUpdate,
+    request: Request,
+    context: AuthContext = Depends(get_current_auth_context),
     db: Session = Depends(get_db),
 ) -> list[str]:
     user = db.get(User, user_id)
@@ -163,4 +183,15 @@ def update_user_roles(
     for role in roles:
         db.execute(user_roles.insert().values(user_id=user.id, role_id=role.id))
     db.commit()
+    record_audit_event(
+        db,
+        request,
+        "authorization.user_roles.updated",
+        "success",
+        user_id=context.user.id,
+        details={
+            "target_user_id": user.id,
+            "roles": sorted(role_names),
+        },
+    )
     return sorted(role_names)

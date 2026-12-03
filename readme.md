@@ -112,8 +112,14 @@ As tabelas não são criadas durante a importação da aplicação. Aplique as m
 alembic upgrade head
 ```
 
-A migração inicial adota tabelas preexistentes quando presentes, preservando dados; as migrações seguintes adicionam o estado ativo à conta, sessões, refresh tokens e autenticação multifator.
+A migração inicial adota tabelas preexistentes quando presentes, preservando dados; as migrações seguintes adicionam o estado ativo à conta, sessões, refresh tokens, autenticação multifator e trilha de auditoria.
 Configure `ADMIN_USERNAME` para uma conta existente e confiável antes de seu primeiro login; não aponte essa variável para uma conta cujo nome possa ser registrado por terceiros. A migração RBAC cria o catálogo de permissões e os papéis `admin` e `user`, concede todas as permissões ao admin e atribui `teams.read` aos usuários existentes.
+
+### Trilha de auditoria
+
+Aplique `alembic upgrade head` para criar `security_audit_logs`. A tabela registra eventos de autenticação, sessões, alteração/recuperação de senha, MFA, cadastro de usuários, criação de times e mudanças de papéis/permissões. Cada registro inclui data/hora UTC, resultado, usuário quando conhecido, IP, User-Agent e um identificador de correlação (`X-Correlation-ID`). Identificadores de correlação recebidos só são aceitos se forem UUIDs válidos; caso contrário, um novo UUID é gerado e devolvido na resposta.
+
+O campo `application_id` fica disponível para futura integração com aplicações cadastradas. Os metadados adicionais são selecionados explicitamente por evento. Senhas, tokens, códigos MFA, segredos TOTP e códigos de recuperação não são gravados. O modelo e `record_audit_event` podem ser reutilizados por novos serviços; passe somente metadados curados e não secretos em `details`.
 
 ## Executar e testar
 

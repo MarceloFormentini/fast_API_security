@@ -1,3 +1,5 @@
+from uuid import UUID, uuid4
+
 from fastapi import FastAPI, Request
 
 from app.api.router import api_router
@@ -18,7 +20,19 @@ app.include_router(api_router)
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
+    supplied_correlation_id = request.headers.get("X-Correlation-ID", "")
+    try:
+        correlation_id = (
+            str(UUID(supplied_correlation_id))
+            if len(supplied_correlation_id) == 36
+            else str(uuid4())
+        )
+    except ValueError:
+        correlation_id = str(uuid4())
+    request.state.correlation_id = correlation_id
+
     response = await call_next(request)
+    response.headers["X-Correlation-ID"] = correlation_id
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
