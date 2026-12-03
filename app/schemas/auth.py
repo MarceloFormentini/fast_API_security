@@ -37,6 +37,40 @@ class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=32, max_length=256)
 
 
+class PasswordChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str | None = Field(default=None, min_length=12, max_length=128)
+    old_password: str | None = Field(default=None, min_length=12, max_length=128)
+    new_password: str | None = Field(default=None, min_length=12, max_length=128)
+    password: str | None = Field(default=None, min_length=12, max_length=128)
+    mfa_code: str | None = Field(default=None, min_length=6, max_length=26)
+
+    @field_validator("mfa_code")
+    @classmethod
+    def normalize_mfa_code(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
+
+class PasswordResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str | None = Field(default=None, min_length=3, max_length=50)
+
+
+class PasswordResetConfirm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: str = Field(min_length=32, max_length=256)
+    new_password: str | None = Field(default=None, min_length=12, max_length=128)
+    password: str | None = Field(default=None, min_length=12, max_length=128)
+
+
+class PasswordResetResponse(BaseModel):
+    message: str
+    reset_token: str | None = None
+
+
 class SessionRead(BaseModel):
     id: str
     current: bool

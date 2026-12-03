@@ -87,9 +87,18 @@ Configurações disponíveis:
 | `REFRESH_RATE_LIMIT` | `30` | Número máximo de tentativas de refresh por IP na janela |
 | `REFRESH_RATE_WINDOW_SECONDS` | `300` | Janela do limite de refresh por IP |
 | `RATE_LIMITER_MAX_KEYS` | `10000` | Número máximo de chaves mantidas por cada limitador em memória |
+| `PASSWORD_RESET_RATE_LIMIT` | `5` | Número máximo de solicitações de recuperação por IP |
+| `PASSWORD_RESET_RATE_WINDOW_SECONDS` | `3600` | Janela do limite de recuperação de senha |
+| `PASSWORD_RESET_TOKEN_EXPIRE_MINUTES` | `30` | Validade dos tokens de recuperação, máximo de 24 horas |
 
 O cadastro público está desligado por padrão. Habilite-o apenas se esse for o fluxo esperado; em produção, prefira criação de contas por convite ou por uma operação administrativa autenticada.
 Quando `ADMIN_USERNAME` estiver configurado, esse username é reservado no cadastro público. Ele só recebe o papel `admin` após uma autenticação válida.
+
+### Alteração e recuperação de senha
+
+Usuários autenticados podem alterar a senha em `POST /password/change` enviando `current_password` e `new_password`. O endpoint revoga todas as sessões do usuário após a alteração.
+
+A recuperação usa `POST /forgot-password` com `username` e, em seguida, `POST /reset-password` com `token` e `new_password`. Em `development` e `test`, a resposta da solicitação inclui `reset_token` para facilitar o exercício do fluxo; em `production`, o token não é exposto pela API. Os tokens são armazenados apenas com hash e são invalidados após o uso ou quando uma nova solicitação é criada.
 
 ### Limitação de taxa em produção
 

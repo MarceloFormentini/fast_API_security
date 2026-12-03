@@ -7,6 +7,7 @@ from sqlalchemy.pool import StaticPool
 from app.core.rate_limiter import (
     login_rate_limiter,
     password_spray_rate_limiter,
+    password_reset_rate_limiter,
     refresh_rate_limiter,
     registration_rate_limiter,
 )
@@ -50,6 +51,7 @@ def client(db_session_factory):
     registration_rate_limiter.clear()
     login_rate_limiter.clear()
     password_spray_rate_limiter.clear()
+    password_reset_rate_limiter.clear()
     refresh_rate_limiter.clear()
     try:
         with TestClient(app) as test_client:
@@ -60,6 +62,7 @@ def client(db_session_factory):
         registration_rate_limiter.clear()
         login_rate_limiter.clear()
         password_spray_rate_limiter.clear()
+        password_reset_rate_limiter.clear()
         refresh_rate_limiter.clear()
 
 

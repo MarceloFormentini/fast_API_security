@@ -27,7 +27,12 @@ from app.core.security import (
     password_needs_rehash,
     verify_password,
 )
-from app.models.auth_session import AuthSession, MFARecoveryCode, RefreshToken
+from app.models.auth_session import (
+    AuthSession,
+    MFARecoveryCode,
+    PasswordResetToken,
+    RefreshToken,
+)
 from app.models.user import User
 from app.repositories.user import UserRepository
 from app.schemas.auth import Token, UserCreate
@@ -48,6 +53,100 @@ def _is_expired(expires_at: datetime, now: datetime) -> bool:
 class AuthService:
     def __init__(self, repository: UserRepository) -> None:
         self.repository = repository
+
+    def change_password(
+        self,
+        db: Session,
+        user: User,
+        current_password: str,
+        new_password: str,
+        mfa_code: str | None = None,
+    ) -> None:
+        if not verify_password(current_password, user.hashed_password):
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        if user.mfa_enabled:
+            self._consume_mfa_code(db, user, mfa_code)
+
+        self.repository.update_password_hash(db, user, hash_password(new_password))
+        db.execute(
+            delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id)
+        )
+        self.revoke_all_sessions(db, user.id)
+
+    def request_password_reset(
+        self,
+        db: Session,
+        username: str,
+    ) -> str:
+        normalized_username = username.strip().casefold()
+        user = self.repository.get_by_username(db, normalized_username)
+        if user is None or not user.is_active:
+            return ""
+
+        now = _utc_now()
+        raw_token = create_refresh_token()
+        db.execute(
+            delete(PasswordResetToken).where(
+                PasswordResetToken.user_id == user.id,
+                or_(
+                    PasswordResetToken.consumed_at.is_not(None),
+                    PasswordResetToken.expires_at <= now,
+                ),
+            )
+        )
+        db.execute(
+            update(PasswordResetToken)
+            .where(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.consumed_at.is_(None),
+            )
+            .values(consumed_at=now)
+        )
+        db.add(
+            PasswordResetToken(
+                user_id=user.id,
+                token_hash=hash_refresh_token(raw_token),
+                created_at=now,
+                expires_at=now
+                + timedelta(minutes=settings.PASSWORD_RESET_TOKEN_EXPIRE_MINUTES),
+            )
+        )
+        db.commit()
+        return raw_token
+
+    def confirm_password_reset(
+        self,
+        db: Session,
+        raw_token: str,
+        new_password: str,
+    ) -> None:
+        now = _utc_now()
+        reset_token = (
+            db.query(PasswordResetToken)
+            .filter(
+                PasswordResetToken.token_hash == hash_refresh_token(raw_token),
+            )
+            .first()
+        )
+        if (
+            reset_token is None
+            or reset_token.consumed_at is not None
+            or _is_expired(reset_token.expires_at, now)
+        ):
+            raise HTTPException(status_code=400, detail="Invalid or expired reset token")
+
+        user = self.repository.get_by_id(db, reset_token.user_id)
+        if user is None or not user.is_active:
+            raise HTTPException(status_code=400, detail="Invalid or expired reset token")
+
+        reset_token.consumed_at = now
+        self.repository.update_password_hash(db, user, hash_password(new_password))
+        db.execute(
+            delete(PasswordResetToken).where(
+                PasswordResetToken.user_id == user.id,
+            )
+        )
+        self.revoke_all_sessions(db, user.id)
 
     def register(self, db: Session, user_data: UserCreate) -> User:
         if settings.ADMIN_USERNAME and user_data.username.casefold() == settings.ADMIN_USERNAME:

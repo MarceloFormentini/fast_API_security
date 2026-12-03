@@ -448,6 +448,88 @@ def test_team_access_rejects_unknown_key_id(client, auth_headers):
     assert response.status_code == 401
 
 
+def test_change_password_requires_current_password_and_revokes_sessions(
+    client,
+    auth_headers,
+):
+    response = client.post(
+        "/password/change",
+        headers=auth_headers,
+        json={
+            "current_password": "a-strong-test-password",
+            "new_password": "a-new-strong-password",
+        },
+    )
+    assert response.status_code == 204
+
+    assert client.post(
+        "/login",
+        data={
+            "username": "test_user",
+            "password": "a-strong-test-password",
+        },
+    ).status_code == 401
+    assert client.post(
+        "/login",
+        data={
+            "username": "test_user",
+            "password": "a-new-strong-password",
+        },
+    ).status_code == 200
+    assert client.get("/sessions", headers=auth_headers).status_code == 401
+
+
+def test_password_reset_request_and_confirm(
+    client,
+):
+    assert client.post(
+        "/register",
+        json={"username": "reset_user", "password": "a-strong-test-password"},
+    ).status_code == 201
+
+    login = client.post(
+        "/login",
+        data={"username": "reset_user", "password": "a-strong-test-password"},
+    )
+    assert login.status_code == 200
+    old_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    request = client.post(
+        "/forgot-password",
+        json={"username": "reset_user"},
+    )
+    assert request.status_code == 200
+    reset_token = request.json()["reset_token"]
+    assert reset_token
+
+    confirm = client.post(
+        "/reset-password",
+        json={
+            "token": reset_token,
+            "new_password": "another-strong-password",
+        },
+    )
+    assert confirm.status_code == 204
+    assert client.get("/sessions", headers=old_headers).status_code == 401
+    assert client.post(
+        "/login",
+        data={"username": "reset_user", "password": "a-strong-test-password"},
+    ).status_code == 401
+    assert client.post(
+        "/login",
+        data={"username": "reset_user", "password": "another-strong-password"},
+    ).status_code == 200
+
+    reused = client.post(
+        "/reset-password",
+        json={
+            "token": reset_token,
+            "new_password": "yet-another-password",
+        },
+    )
+    assert reused.status_code == 400
+
+
 def test_legacy_token_without_key_id_can_be_disabled(
     client,
     auth_headers,

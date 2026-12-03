@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.core.rate_limiter import (
     login_rate_limiter,
     password_spray_rate_limiter,
+    password_reset_rate_limiter,
     refresh_rate_limiter,
     registration_rate_limiter,
 )
@@ -24,6 +25,10 @@ from app.schemas.auth import (
     MFASetupRequest,
     MFASetupResponse,
     MFAStatus,
+    PasswordChangeRequest,
+    PasswordResetConfirm,
+    PasswordResetRequest,
+    PasswordResetResponse,
     RefreshRequest,
     SessionRead,
     Token,
@@ -145,6 +150,70 @@ def login(
         mfa_code=mfa_code,
     )
     return access_token
+
+
+@router.post(
+    "/password/change",
+    response_model=None,
+    status_code=204,
+)
+@router.post("/change-password", response_model=None, status_code=204)
+def change_password(
+    credentials: PasswordChangeRequest,
+    context: AuthContext = Depends(get_current_auth_context),
+    db: Session = Depends(get_db),
+) -> Response:
+    current_password = credentials.current_password or credentials.old_password
+    new_password = credentials.new_password or credentials.password
+    if current_password is None or new_password is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Current and new passwords are required",
+        )
+    auth_service.change_password(
+        db,
+        context.user,
+        current_password,
+        new_password,
+        credentials.mfa_code,
+    )
+    return Response(status_code=204)
+
+
+@router.post("/password/reset/request", response_model=PasswordResetResponse)
+@router.post("/forgot-password", response_model=PasswordResetResponse)
+def request_password_reset(
+    credentials: PasswordResetRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> PasswordResetResponse:
+    password_reset_rate_limiter.check(
+        f"password-reset:ip:{_client_ip(request)}",
+        limit=settings.PASSWORD_RESET_RATE_LIMIT,
+        window_seconds=settings.PASSWORD_RESET_RATE_WINDOW_SECONDS,
+    )
+    if credentials.username is None:
+        raise HTTPException(status_code=422, detail="Username is required")
+
+    reset_token = auth_service.request_password_reset(db, credentials.username)
+    response_token = reset_token if not settings.is_production else None
+    return PasswordResetResponse(
+        message="If the account exists, password reset instructions were sent",
+        reset_token=response_token,
+    )
+
+
+@router.post("/password/reset/confirm", response_model=None, status_code=204)
+@router.post("/reset-password", response_model=None, status_code=204)
+def confirm_password_reset(
+    credentials: PasswordResetConfirm,
+    db: Session = Depends(get_db),
+) -> Response:
+    new_password = credentials.new_password or credentials.password
+    if new_password is None:
+        raise HTTPException(status_code=422, detail="New password is required")
+    auth_service.confirm_password_reset(db, credentials.token, new_password)
+    return Response(status_code=204)
 
 
 @router.get("/mfa", response_model=MFAStatus)
