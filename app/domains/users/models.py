@@ -1,15 +1,67 @@
-from sqlalchemy import Boolean, Column, Integer, String, false, true
+from typing import TYPE_CHECKING
+
+from sqlalchemy import Boolean, Integer, String, false, true
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.infrastructure.database.session import Base
+
+if TYPE_CHECKING:
+    from app.domains.authentication.models import (
+        AuthSession,
+        MFARecoveryCode,
+        PasswordResetToken,
+    )
+    from app.domains.authorization.models import Role
+    from app.domains.security_audit.models import SecurityAuditLog
+    from app.domains.teams.models import Team
 
 
 class User(Base):
     __tablename__ = "users"
 
-    id = Column(Integer, primary_key=True, index=True)
-    username = Column(String(50), unique=True, index=True, nullable=False)
-    hashed_password = Column(String(255), nullable=False)
-    is_active = Column(Boolean, nullable=False, default=True, server_default=true())
-    mfa_secret = Column(String(512), nullable=True)
-    mfa_enabled = Column(Boolean, nullable=False, default=False, server_default=false())
-    mfa_last_counter = Column(Integer, nullable=True)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(50), unique=True, index=True)
+    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=true(),
+    )
+    mfa_secret: Mapped[str | None] = mapped_column(String(512))
+    mfa_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    mfa_last_counter: Mapped[int | None] = mapped_column(Integer)
+
+    auth_sessions: Mapped[list["AuthSession"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    mfa_recovery_codes: Mapped[list["MFARecoveryCode"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    password_reset_tokens: Mapped[list["PasswordResetToken"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    owned_teams: Mapped[list["Team"]] = relationship(
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    roles: Mapped[list["Role"]] = relationship(
+        secondary="user_roles",
+        back_populates="users",
+    )
+    security_audit_logs: Mapped[list["SecurityAuditLog"]] = relationship(
+        back_populates="user",
+        passive_deletes=True,
+    )

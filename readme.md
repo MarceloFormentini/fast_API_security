@@ -72,7 +72,7 @@ Configurações disponíveis:
 | `JWT_ACCEPT_LEGACY_TOKENS` | `true` | Aceita temporariamente tokens assinados com `SECRET_KEY` e sem `kid` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Validade do token de acesso, máximo de 24 horas |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Validade absoluta da sessão e do refresh token, máximo de 30 dias |
-| `SQLALCHEMY_DATABASE_URL` | `sqlite:///./test.db` | Banco de dados |
+| `SQLALCHEMY_DATABASE_URL` | `sqlite:///./test.db` | Banco de dados; PostgreSQL é recomendado para produção |
 | `JWT_ISSUER` | `fast-api-security` | Emissor validado nos tokens |
 | `JWT_AUDIENCE` | `fast-api-security-api` | Serviço destinatário dos tokens de acesso, exigido durante a validação |
 | `ENVIRONMENT` | `development` | Em `production`, desabilita a documentação |
@@ -129,7 +129,20 @@ uvicorn app.main:app --reload
 python -m pytest --cov=app --cov-report=term-missing:skip-covered --cov-fail-under=95
 ```
 
-Em desenvolvimento, a documentação fica em `/docs` e `/redoc`. Os testes usam um banco SQLite isolado em memória. Para gerar também o relatório HTML:
+Em desenvolvimento, a documentação fica em `/docs` e `/redoc`. A suíte padrão usa um banco SQLite isolado em memória. Os testes de integração PostgreSQL são opcionais localmente e usam exclusivamente um banco cujo nome termina em `_test`:
+
+```powershell
+docker compose up -d postgres-test
+$env:POSTGRES_TEST_DATABASE_URL = "postgresql+psycopg://fast_api_security_test:fast_api_security_test@localhost:5433/fast_api_security_test"
+python -m pytest -m postgres
+docker compose down
+```
+
+O fixture recria as tabelas nesse banco dedicado e recusa URLs que não sejam PostgreSQL ou cujo nome não termine em `_test`. Para encerrar o serviço sem remover o volume de dados, use `docker compose down`.
+
+As listas paginadas (`/permissions`, `/permissions/roles`, `/teams` e `/sessions`) aceitam `limit` (padrão `100`, máximo `500`) e `offset` (padrão `0`), mantendo o formato de resposta como lista.
+
+Para gerar também o relatório HTML:
 
 ```powershell
 python -m pytest --cov=app --cov-report=term-missing --cov-report=html --cov-report=xml --cov-fail-under=95

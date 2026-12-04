@@ -1,30 +1,35 @@
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 
-from sqlalchemy import JSON, Column, DateTime, ForeignKey, Integer, String
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.infrastructure.database.session import Base
+
+if TYPE_CHECKING:
+    from app.domains.users.models import User
 
 
 class SecurityAuditLog(Base):
     __tablename__ = "security_audit_logs"
 
-    id = Column(Integer, primary_key=True)
-    user_id = Column(
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey("users.id", ondelete="SET NULL"),
-        nullable=True,
         index=True,
     )
-    application_id = Column(String(128), nullable=True, index=True)
-    created_at = Column(
+    application_id: Mapped[str | None] = mapped_column(String(128), index=True)
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        nullable=False,
         default=lambda: datetime.now(timezone.utc),
         index=True,
     )
-    event_type = Column(String(100), nullable=False, index=True)
-    result = Column(String(16), nullable=False)
-    ip_address = Column(String(45), nullable=True)
-    user_agent = Column(String(512), nullable=True)
-    correlation_id = Column(String(36), nullable=True, index=True)
-    details = Column(JSON, nullable=True)
+    event_type: Mapped[str] = mapped_column(String(100), index=True)
+    result: Mapped[str] = mapped_column(String(16))
+    ip_address: Mapped[str | None] = mapped_column(String(45))
+    user_agent: Mapped[str | None] = mapped_column(String(512))
+    correlation_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    details: Mapped[dict | None] = mapped_column(JSON)
+
+    user: Mapped["User | None"] = relationship(back_populates="security_audit_logs")

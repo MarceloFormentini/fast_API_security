@@ -23,6 +23,27 @@ def test_create_and_list_teams(client, admin_auth_headers):
     assert listed.json() == [created.json()]
 
 
+def test_list_teams_supports_bounded_pagination(client, admin_auth_headers):
+    for code in ("T1", "T2", "T3"):
+        response = client.post(
+            "/teams",
+            json={"code": code, "name": f"Team {code}"},
+            headers=admin_auth_headers,
+        )
+        assert response.status_code == 201
+
+    page = client.get(
+        "/teams?limit=1&offset=1",
+        headers=admin_auth_headers,
+    )
+    assert page.status_code == 200
+    assert [team["code"] for team in page.json()] == ["T2"]
+    assert client.get(
+        "/teams?limit=501",
+        headers=admin_auth_headers,
+    ).status_code == 422
+
+
 def test_duplicate_team_code_returns_conflict(client, admin_auth_headers):
     payload = {"code": "T1", "name": "Team One"}
     assert client.post(

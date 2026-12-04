@@ -38,8 +38,20 @@ def test_admin_starts_with_all_permissions_and_can_edit_role_permissions(
     assert {permission["name"] for permission in catalog.json()} == set(
         PERMISSION_CATALOG
     )
+    page = client.get(
+        "/permissions?limit=1&offset=1",
+        headers=admin_auth_headers,
+    )
+    assert page.status_code == 200
+    assert len(page.json()) == 1
     roles = client.get("/permissions/roles", headers=admin_auth_headers)
     assert roles.status_code == 200
+    role_page = client.get(
+        "/permissions/roles?limit=1&offset=1",
+        headers=admin_auth_headers,
+    )
+    assert role_page.status_code == 200
+    assert len(role_page.json()) == 1
     roles_by_name = {role["name"]: role for role in roles.json()}
     assert set(roles_by_name["admin"]["permissions"]) == set(PERMISSION_CATALOG)
     assert roles_by_name["user"]["permissions"] == ["teams.read"]

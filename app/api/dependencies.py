@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
 import jwt
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -83,20 +84,19 @@ def require_permission(permission_name: str):
         db: Session = Depends(get_db),
     ) -> AuthContext:
         has_permission = (
-            db.query(Permission.id)
+            select(Permission.id)
             .join(
                 role_permissions,
                 role_permissions.c.permission_id == Permission.id,
             )
             .join(Role, Role.id == role_permissions.c.role_id)
             .join(user_roles, user_roles.c.role_id == Role.id)
-            .filter(
+            .where(
                 user_roles.c.user_id == context.user.id,
                 Permission.name == permission_name,
             )
-            .first()
         )
-        if has_permission is None:
+        if db.scalar(has_permission.limit(1)) is None:
             raise HTTPException(status_code=403, detail="Insufficient permissions")
         return context
 

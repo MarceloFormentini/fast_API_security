@@ -9,4 +9,5 @@ PyJWT==2.10.1
 python-dotenv==1.1.0
 python-multipart==0.0.20
 SQLAlchemy==2.0.41
+psycopg[binary]==3.2.9
 uvicorn==0.34.3

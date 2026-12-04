@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
@@ -50,7 +50,14 @@ def create_team(
     dependencies=[Depends(require_permission("teams.read"))],
 )
 def list_teams(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     context: AuthContext = Depends(require_permission("teams.read")),
 ) -> list[Team]:
-    return team_service.list_teams(db, user_id=context.user.id)
+    return team_service.list_teams(
+        db,
+        user_id=context.user.id,
+        limit=limit,
+        offset=offset,
+    )

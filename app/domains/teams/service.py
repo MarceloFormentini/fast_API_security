@@ -1,5 +1,6 @@
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.domains.authorization.models import Role, user_roles
@@ -19,12 +20,15 @@ class TeamService:
         owner_id: int | None = None,
     ) -> Team:
         try:
-            return self.repository.create(
+            team = self.repository.create(
                 db,
                 code=team_data.code,
                 name=team_data.name,
                 owner_id=owner_id,
             )
+            db.commit()
+            db.refresh(team)
+            return team
         except IntegrityError as exc:
             db.rollback()
             raise HTTPException(
@@ -36,18 +40,25 @@ class TeamService:
         self,
         db: Session,
         user_id: int | None = None,
+        *,
+        limit: int = 100,
+        offset: int = 0,
     ) -> list[Team]:
         if user_id is not None:
-            is_admin = (
-                db.query(Role.id)
+            is_admin = db.scalar(
+                select(Role.id)
                 .join(user_roles, user_roles.c.role_id == Role.id)
-                .filter(
+                .where(
                     user_roles.c.user_id == user_id,
                     Role.name == "admin",
                 )
-                .first()
-                is not None
-            )
+                .limit(1)
+            ) is not None
             if not is_admin:
-                return self.repository.list(db, owner_id=user_id)
-        return self.repository.list(db)
+                return self.repository.list(
+                    db,
+                    owner_id=user_id,
+                    limit=limit,
+                    offset=offset,
+                )
+        return self.repository.list(db, limit=limit, offset=offset)

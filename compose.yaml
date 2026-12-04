@@ -1,0 +1,19 @@
+services:
+  postgres-test:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: fast_api_security_test
+      POSTGRES_PASSWORD: fast_api_security_test
+      POSTGRES_DB: fast_api_security_test
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fast_api_security_test -d fast_api_security_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - postgres-test-data:/var/lib/postgresql/data
+
+volumes:
+  postgres-test-data:

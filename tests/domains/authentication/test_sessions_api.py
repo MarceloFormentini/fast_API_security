@@ -95,6 +95,26 @@ def test_sessions_can_be_identified_and_revoked_individually(client):
     ).status_code == 200
 
 
+def test_session_list_supports_pagination(client):
+    tokens = _login(client, "paged_sessions", "First Device")
+    second_login = client.post(
+        "/login",
+        data={
+            "username": "paged_sessions",
+            "password": "a-strong-test-password",
+        },
+        headers={"User-Agent": "Second Device"},
+    )
+    assert second_login.status_code == 200
+
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    page = client.get("/sessions?limit=1&offset=1", headers=headers)
+    assert page.status_code == 200
+    assert len(page.json()) == 1
+    assert page.json()[0]["user_agent"] == "First Device"
+    assert client.get("/sessions?limit=501", headers=headers).status_code == 422
+
+
 def test_logout_current_and_logout_all_revoke_access_and_refresh(client):
     first = _login(client, "logout_user", "First Device")
     second = client.post(

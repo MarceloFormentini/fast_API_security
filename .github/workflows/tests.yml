@@ -14,6 +14,20 @@ jobs:
   test:
     name: Python ${{ matrix.python-version }} tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fast_api_security_test
+          POSTGRES_PASSWORD: fast_api_security_test
+          POSTGRES_DB: fast_api_security_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fast_api_security_test -d fast_api_security_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     strategy:
       fail-fast: false
       matrix:
@@ -24,6 +38,7 @@ jobs:
       SQLALCHEMY_DATABASE_URL: "sqlite:///./ci-test.db"
       ENVIRONMENT: "test"
       ALLOW_PUBLIC_REGISTRATION: "false"
+      POSTGRES_TEST_DATABASE_URL: "postgresql+psycopg://fast_api_security_test:fast_api_security_test@localhost:5432/fast_api_security_test"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -48,6 +63,7 @@ jobs:
             --cov-report=xml:coverage.xml \
             --cov-report=html:htmlcov \
             --cov-fail-under=95
+
 
       - name: Add coverage summary
         if: always()

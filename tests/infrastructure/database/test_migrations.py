@@ -73,6 +73,18 @@ def test_migrations_create_schema_and_preserve_legacy_user(
         "security_audit_logs",
     } <= table_names
     assert {"roles", "permissions", "role_permissions", "user_roles"} <= table_names
+    index_names = {
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index'"
+        ).fetchall()
+    }
+    assert not {
+        "ix_password_reset_tokens_token_hash",
+        "ix_refresh_tokens_token_hash",
+        "ix_teams_id",
+        "ix_users_id",
+    }.intersection(index_names)
     team_columns = {
         row[1] for row in connection.execute("PRAGMA table_info(teams)").fetchall()
     }

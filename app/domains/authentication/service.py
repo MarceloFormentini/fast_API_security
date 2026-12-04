@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import delete, or_, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -124,12 +124,10 @@ class AuthService:
         new_password: str,
     ) -> None:
         now = _utc_now()
-        reset_token = (
-            db.query(PasswordResetToken)
-            .filter(
+        reset_token = db.scalar(
+            select(PasswordResetToken).where(
                 PasswordResetToken.token_hash == hash_refresh_token(raw_token),
             )
-            .first()
         )
         if (
             reset_token is None
@@ -162,11 +160,14 @@ class AuthService:
             raise HTTPException(status_code=409, detail="Username already registered")
 
         try:
-            return self.repository.create(
+            user = self.repository.create(
                 db,
                 username=user_data.username,
                 password=user_data.password,
             )
+            db.commit()
+            db.refresh(user)
+            return user
         except IntegrityError as exc:
             db.rollback()
             raise HTTPException(
@@ -298,9 +299,11 @@ class AuthService:
     def refresh(self, db: Session, raw_token: str) -> Token:
         now = _utc_now()
         refresh_token = (
-            db.query(RefreshToken)
-            .filter(RefreshToken.token_hash == hash_refresh_token(raw_token))
-            .first()
+            db.scalar(
+                select(RefreshToken).where(
+                    RefreshToken.token_hash == hash_refresh_token(raw_token)
+                )
+            )
         )
         if refresh_token is None:
             raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
@@ -360,10 +363,14 @@ class AuthService:
             db.commit()
 
     def revoke_all_sessions(self, db: Session, user_id: int) -> None:
-        db.query(AuthSession).filter(
-            AuthSession.user_id == user_id,
-            AuthSession.revoked_at.is_(None),
-        ).update({"revoked_at": _utc_now()}, synchronize_session=False)
+        db.execute(
+            update(AuthSession)
+            .where(
+                AuthSession.user_id == user_id,
+                AuthSession.revoked_at.is_(None),
+            )
+            .values(revoked_at=_utc_now())
+        )
         db.commit()
 
     @staticmethod

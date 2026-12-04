@@ -1,14 +1,15 @@
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.domains.authorization.service import ensure_default_authorization
+from app.domains.authorization.models import Role
 from app.core.security import hash_password
-from app.domains.authorization.models import Role, user_roles
 from app.domains.users.models import User
 
 
 class UserRepository:
     def get_by_username(self, db: Session, username: str) -> User | None:
-        return db.query(User).filter(User.username == username).first()
+        return db.scalar(select(User).where(User.username == username))
 
     def get_by_id(self, db: Session, user_id: int) -> User | None:
         return db.get(User, user_id)
@@ -20,7 +21,6 @@ class UserRepository:
         password_hash: str,
     ) -> None:
         user.hashed_password = password_hash
-        db.commit()
 
     def create(
         self,
@@ -36,11 +36,10 @@ class UserRepository:
         )
         db.add(user)
         db.flush()
-        for role_name in role_names or ["user"]:
-            role = db.query(Role).filter_by(name=role_name).one()
-            db.execute(
-                user_roles.insert().values(user_id=user.id, role_id=role.id)
-            )
-        db.commit()
-        db.refresh(user)
+        roles = db.scalars(
+            select(Role).where(Role.name.in_(role_names or ["user"]))
+        ).all()
+        if len(roles) != len(set(role_names or ["user"])):
+            raise LookupError("A requested role does not exist")
+        user.roles.extend(roles)
         return user

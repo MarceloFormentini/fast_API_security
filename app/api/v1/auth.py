@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import AuthContext, get_current_auth_context
@@ -226,9 +227,11 @@ def confirm_password_reset(
         raise HTTPException(status_code=422, detail="New password is required")
     token_hash = hash_refresh_token(credentials.token)
     reset_user_id = (
-        db.query(PasswordResetToken.user_id)
-        .filter(PasswordResetToken.token_hash == token_hash)
-        .scalar()
+        db.scalar(
+            select(PasswordResetToken.user_id).where(
+                PasswordResetToken.token_hash == token_hash
+            )
+        )
     )
     try:
         auth_service.confirm_password_reset(db, credentials.token, new_password)
@@ -343,12 +346,13 @@ def refresh(
     db: Session = Depends(get_db),
 ) -> Token:
     refresh_record = (
-        db.query(RefreshToken)
-        .filter(
-            RefreshToken.token_hash
-            == hash_refresh_token(credentials.refresh_token)
+        db.scalar(
+            select(RefreshToken).where(
+                RefreshToken.token_hash == hash_refresh_token(
+                    credentials.refresh_token
+                )
+            )
         )
-        .first()
     )
     refresh_session = (
         db.get(AuthSession, refresh_record.session_id)
@@ -419,19 +423,24 @@ def logout_all(
 
 @router.get("/sessions", response_model=list[SessionRead])
 def list_sessions(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     context: AuthContext = Depends(get_current_auth_context),
     db: Session = Depends(get_db),
 ) -> list[SessionRead]:
     now = datetime.now(timezone.utc)
     sessions = (
-        db.query(AuthSession)
-        .filter(
-            AuthSession.user_id == context.user.id,
-            AuthSession.revoked_at.is_(None),
-            AuthSession.expires_at > now,
-        )
-        .order_by(AuthSession.created_at.desc())
-        .all()
+        db.scalars(
+            select(AuthSession)
+            .where(
+                AuthSession.user_id == context.user.id,
+                AuthSession.revoked_at.is_(None),
+                AuthSession.expires_at > now,
+            )
+            .order_by(AuthSession.created_at.desc(), AuthSession.id)
+            .limit(limit)
+            .offset(offset)
+        ).all()
     )
     return [
         SessionRead(
@@ -454,10 +463,12 @@ def revoke_session(
     context: AuthContext = Depends(get_current_auth_context),
     db: Session = Depends(get_db),
 ) -> Response:
-    auth_session = db.query(AuthSession).filter(
-        AuthSession.id == session_id,
-        AuthSession.user_id == context.user.id,
-    ).first()
+    auth_session = db.scalar(
+        select(AuthSession).where(
+            AuthSession.id == session_id,
+            AuthSession.user_id == context.user.id,
+        )
+    )
     if auth_session is not None:
         auth_service.revoke_session(db, auth_session)
         record_audit_event(
