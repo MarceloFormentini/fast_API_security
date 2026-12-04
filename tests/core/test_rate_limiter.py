@@ -1,7 +1,30 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
 from fastapi import HTTPException
 
 from app.core.rate_limiter import InMemoryRateLimiter
+
+
+def test_rate_limit_is_atomic_under_concurrent_attempts():
+    limiter = InMemoryRateLimiter()
+    workers = 20
+    barrier = Barrier(workers)
+
+    def attempt() -> str:
+        barrier.wait(timeout=5)
+        try:
+            limiter.check("concurrent-key", limit=5, window_seconds=60)
+        except HTTPException as error:
+            return str(error.status_code)
+        return "allowed"
+
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        results = list(executor.map(lambda _: attempt(), range(workers)))
+
+    assert results.count("allowed") == 5
+    assert results.count("429") == workers - 5
 
 
 def test_limiter_rejects_attempts_over_limit():

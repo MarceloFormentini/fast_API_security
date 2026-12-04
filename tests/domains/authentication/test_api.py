@@ -331,6 +331,31 @@ def test_team_access_rejects_malformed_and_expired_tokens(client):
     assert malformed.status_code == expired.status_code == 401
 
 
+def test_team_access_rejects_token_with_invalid_signature(client, auth_headers):
+    access_token = auth_headers["Authorization"].removeprefix("Bearer ")
+    payload = jwt.decode(
+        access_token,
+        settings.SECRET_KEY.get_secret_value(),
+        algorithms=["HS256"],
+        issuer=settings.JWT_ISSUER,
+        audience=settings.JWT_AUDIENCE,
+    )
+    token_header = jwt.get_unverified_header(access_token)
+    forged_token = jwt.encode(
+        payload,
+        "invalid-signing-secret-that-is-not-configured",
+        algorithm="HS256",
+        headers=token_header,
+    )
+
+    response = client.get(
+        "/teams",
+        headers={"Authorization": f"Bearer {forged_token}"},
+    )
+
+    assert response.status_code == 401
+
+
 def test_team_access_rejects_missing_or_wrong_audience(client, auth_headers):
     access_token = auth_headers["Authorization"].removeprefix("Bearer ")
     payload = jwt.decode(

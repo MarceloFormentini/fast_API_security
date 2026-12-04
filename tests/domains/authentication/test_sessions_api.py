@@ -1,6 +1,9 @@
+from sqlalchemy import select
+
 from app.core.security import hash_refresh_token
 from app.core.config import settings
 from app.domains.authentication.models import AuthSession, RefreshToken
+from app.domains.users.models import User
 
 
 def _login(client, username, user_agent):
@@ -178,7 +181,7 @@ def test_refresh_is_rate_limited(client, monkeypatch):
     assert int(limited.headers["Retry-After"]) > 0
 
 
-def test_user_cannot_revoke_another_users_session(client):
+def test_user_cannot_revoke_another_users_session(client, db_session_factory):
     first = _login(client, "session_owner", "Owner Device")
     second_registration = client.post(
         "/register",
@@ -197,6 +200,13 @@ def test_user_cannot_revoke_another_users_session(client):
     )
     assert other_sessions.status_code == 200
     other_session_id = other_sessions.json()[0]["id"]
+    with db_session_factory() as db:
+        other_session_id = db.scalar(
+            select(AuthSession.id)
+            .join(User)
+            .where(User.username == "session_other")
+        )
+    assert other_session_id is not None
 
     revoke = client.delete(
         f"/sessions/{other_session_id}",
@@ -207,21 +217,7 @@ def test_user_cannot_revoke_another_users_session(client):
         "/teams",
         headers={"Authorization": f"Bearer {second['access_token']}"},
     ).status_code == 200
-
-
-def test_refresh_is_rate_limited(client, monkeypatch):
-    monkeypatch.setattr("app.api.v1.auth.settings.REFRESH_RATE_LIMIT", 2)
-    monkeypatch.setattr("app.api.v1.auth.settings.REFRESH_RATE_WINDOW_SECONDS", 300)
-
-    for _ in range(2):
-        assert client.post(
-            "/refresh",
-            json={"refresh_token": "unknown-refresh-token-value-123456"},
-        ).status_code == 401
-
-    limited = client.post(
-        "/refresh",
-        json={"refresh_token": "unknown-refresh-token-value-123456"},
-    )
-    assert limited.status_code == 429
-    assert int(limited.headers["Retry-After"]) > 0
+    assert client.get(
+        "/teams",
+        headers={"Authorization": f"Bearer {second['access_token']}"},
+    ).status_code == 200
