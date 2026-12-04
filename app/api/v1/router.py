@@ -1,0 +1,10 @@
+from fastapi import APIRouter
+
+from app.api.v1.auth import router as auth_router
+from app.api.v1.authorization import router as authorization_router
+from app.api.v1.teams import router as teams_router
+
+api_router = APIRouter()
+api_router.include_router(auth_router)
+api_router.include_router(authorization_router)
+api_router.include_router(teams_router)

@@ -12,7 +12,7 @@ from app.core.rate_limiter import (
     registration_rate_limiter,
 )
 from app.core.config import settings
-from app.db.session import Base, get_db
+from app.infrastructure.database.session import Base, get_db
 from app.main import app
 
 

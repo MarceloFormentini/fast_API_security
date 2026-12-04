@@ -10,24 +10,25 @@ API de exemplo com cadastro opcional de usuários, login por formulário OAuth2,
 ```text
 app/
 ├── api/
-│   ├── dependencies.py
-│   ├── router.py
-│   └── routes/
-├── core/                 # Configuração, JWT, hashing e rate limit
-├── db/                   # Engine e sessões SQLAlchemy
-├── models/               # Modelos ORM
-├── repositories/         # Consultas e persistência
-├── schemas/              # Validação e formatos de entrada/saída
-├── services/             # Regras de autenticação e negócio
+│   ├── dependencies.py   # Dependências compartilhadas entre os domínios
+│   └── v1/                # Composição dos endpoints da API
+├── core/                  # Configuração, JWT, hashing, MFA e rate limit
+├── domains/
+│   ├── authentication/    # Login, sessões, senha, MFA e contratos HTTP
+│   ├── authorization/     # Papéis, permissões e regras RBAC
+│   ├── security_audit/    # Eventos de auditoria
+│   ├── teams/             # Regras e contratos de equipes
+│   └── users/             # Identidade e modelo de usuário
+├── infrastructure/
+│   ├── database/          # Engine, Base e sessões SQLAlchemy
+│   └── repositories/     # Persistência concreta compartilhada
+├── utils/                 # Adaptadores pequenos sem domínio específico
 └── main.py
 alembic/                  # Migrações versionadas do banco
 tests/
-├── api/routes/           # Testes de endpoints e dependências HTTP
-├── core/                 # Configuração, segurança e rate limiting
-├── db/                   # Sessões e migrações
-├── repositories/         # Persistência
-├── schemas/              # Validação de entrada e saída
-└── services/             # Regras de negócio
+├── domains/              # Testes organizados pelos mesmos contextos do app
+├── infrastructure/       # Banco de dados e migrações
+└── core/                 # Configuração e segurança compartilhadas
 ```
 
 ## Requisitos e configuração

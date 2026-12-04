@@ -2,7 +2,7 @@ from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Request
 
-from app.api.router import api_router
+from app.api.v1.router import api_router
 from app.core.config import settings
 
 docs_url = None if settings.is_production else "/docs"

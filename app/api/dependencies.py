@@ -8,11 +8,16 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import get_access_token_verification_key
-from app.db.session import get_db
-from app.models.auth_session import AuthSession
-from app.models.authorization import Permission, Role, role_permissions, user_roles
-from app.models.user import User
-from app.repositories.user import UserRepository
+from app.domains.authentication.models import AuthSession
+from app.domains.authorization.models import (
+    Permission,
+    Role,
+    role_permissions,
+    user_roles,
+)
+from app.domains.users.models import User
+from app.infrastructure.database.session import get_db
+from app.infrastructure.repositories.users import UserRepository
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/login")
 user_repository = UserRepository()

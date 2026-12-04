@@ -1,15 +1,15 @@
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from app import models
+from app import domains
 from app.core.config import settings
-from app.db.session import Base
+from app.infrastructure.database.session import Base
 
 config = context.config
 target_metadata = Base.metadata
 if not {
-    models.User.__tablename__,
-    models.Team.__tablename__,
+    domains.User.__tablename__,
+    domains.Team.__tablename__,
 }.issubset(target_metadata.tables):
     raise RuntimeError("Application models were not registered with SQLAlchemy metadata")
 
