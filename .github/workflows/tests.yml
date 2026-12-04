@@ -35,7 +35,7 @@ jobs:
     env:
       SECRET_KEY: "github-actions-test-secret-key-at-least-32-bytes"
       ACCESS_TOKEN_EXPIRE_MINUTES: "30"
-      SQLALCHEMY_DATABASE_URL: "sqlite:///./ci-test.db"
+      SQLALCHEMY_DATABASE_URL: "postgresql+psycopg://fast_api_security_test:fast_api_security_test@localhost:5432/fast_api_security_test"
       ENVIRONMENT: "test"
       ALLOW_PUBLIC_REGISTRATION: "false"
       POSTGRES_TEST_DATABASE_URL: "postgresql+psycopg://fast_api_security_test:fast_api_security_test@localhost:5432/fast_api_security_test"
@@ -63,8 +63,6 @@ jobs:
             --cov-report=xml:coverage.xml \
             --cov-report=html:htmlcov \
             --cov-fail-under=95
-
-
       - name: Add coverage summary
         if: always()
         run: |

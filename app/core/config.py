@@ -1,8 +1,9 @@
 import re
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 
 class Settings(BaseSettings):
@@ -19,7 +20,13 @@ class Settings(BaseSettings):
     MFA_ENCRYPTION_KEY: SecretStr | None = None
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=15, gt=0, le=1440)
     REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=30, gt=0, le=30)
-    SQLALCHEMY_DATABASE_URL: str = "sqlite:///./test.db"
+    SQLALCHEMY_DATABASE_URL: str = Field(
+        default=(
+            "postgresql+psycopg://fast_api_security:"
+            "development-only-password@localhost:5432/fast_api_security"
+        ),
+        validation_alias=AliasChoices("SQLALCHEMY_DATABASE_URL", "DATABASE_URL"),
+    )
     JWT_ISSUER: str = "fast-api-security"
     JWT_AUDIENCE: str = "fast-api-security-api"
     ENVIRONMENT: Literal["development", "production", "test"] = "development"
@@ -38,6 +45,16 @@ class Settings(BaseSettings):
     PASSWORD_RESET_RATE_WINDOW_SECONDS: int = Field(default=3600, ge=1)
     PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: int = Field(default=30, gt=0, le=1440)
     RATE_LIMITER_MAX_KEYS: int = Field(default=10000, ge=100)
+
+    @field_validator("SQLALCHEMY_DATABASE_URL")
+    @classmethod
+    def require_postgresql(cls, value: str) -> str:
+        url = make_url(value)
+        if url.get_backend_name() != "postgresql":
+            raise ValueError("SQLALCHEMY_DATABASE_URL must use PostgreSQL")
+        if url.drivername != "postgresql+psycopg":
+            url = url.set(drivername="postgresql+psycopg")
+        return url.render_as_string(hide_password=False)
 
     @field_validator("SECRET_KEY")
     @classmethod

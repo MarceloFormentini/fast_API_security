@@ -32,6 +32,7 @@ def test_valid_settings_parse_environment_and_secret():
     assert settings.ALLOW_PUBLIC_REGISTRATION is True
     assert settings.ACCESS_TOKEN_EXPIRE_MINUTES == 15
     assert settings.ADMIN_USERNAME == "root_user"
+    assert settings.SQLALCHEMY_DATABASE_URL.startswith("postgresql+psycopg://")
 
 
 def test_mfa_encryption_key_must_be_at_least_32_bytes():
@@ -78,6 +79,34 @@ def test_jwt_requires_legacy_secret_or_keyring(monkeypatch):
 
     with pytest.raises(ValidationError, match="Configure JWT_KEYS or SECRET_KEY"):
         Settings(_env_file=None)
+
+
+def test_sqlite_database_urls_are_rejected():
+    with pytest.raises(ValidationError, match="must use PostgreSQL"):
+        Settings(
+            SECRET_KEY="a" * 40,
+            SQLALCHEMY_DATABASE_URL="sqlite:///./test.db",
+            _env_file=None,
+        )
+
+
+@pytest.mark.parametrize(
+    "database_url",
+    [
+        "postgresql://localhost/app",
+        "postgresql+asyncpg://localhost/app",
+    ],
+)
+def test_postgresql_database_urls_select_psycopg_driver(database_url):
+    settings = Settings(
+        SECRET_KEY="a" * 40,
+        SQLALCHEMY_DATABASE_URL=database_url,
+        _env_file=None,
+    )
+
+    assert settings.SQLALCHEMY_DATABASE_URL == (
+        "postgresql+psycopg://localhost/app"
+    )
 
 
 @pytest.mark.parametrize("minutes", [0, -1, 1441])

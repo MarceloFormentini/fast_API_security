@@ -72,7 +72,7 @@ Configurações disponíveis:
 | `JWT_ACCEPT_LEGACY_TOKENS` | `true` | Aceita temporariamente tokens assinados com `SECRET_KEY` e sem `kid` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Validade do token de acesso, máximo de 24 horas |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Validade absoluta da sessão e do refresh token, máximo de 30 dias |
-| `SQLALCHEMY_DATABASE_URL` | `sqlite:///./test.db` | Banco de dados; PostgreSQL é recomendado para produção |
+| `SQLALCHEMY_DATABASE_URL` | PostgreSQL local (`localhost:5432`) | Banco de dados PostgreSQL; aceita também `DATABASE_URL` |
 | `JWT_ISSUER` | `fast-api-security` | Emissor validado nos tokens |
 | `JWT_AUDIENCE` | `fast-api-security-api` | Serviço destinatário dos tokens de acesso, exigido durante a validação |
 | `ENVIRONMENT` | `development` | Em `production`, desabilita a documentação |
@@ -107,13 +107,15 @@ Os limitadores de cadastro, login, password spraying e refresh são armazenados 
 
 ## Banco de dados
 
-As tabelas não são criadas durante a importação da aplicação. Aplique as migrações:
+O projeto usa exclusivamente PostgreSQL; URLs SQLite são recusadas na configuração. As tabelas não são criadas durante a importação da aplicação. Para iniciar os bancos locais e configurar a aplicação:
 
 ```powershell
+docker compose up -d postgres postgres-test
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 alembic upgrade head
 ```
 
-A migração inicial adota tabelas preexistentes quando presentes, preservando dados; as migrações seguintes adicionam o estado ativo à conta, sessões, refresh tokens, autenticação multifator e trilha de auditoria.
+A migração inicial adota tabelas preexistentes quando presentes, preservando dados; as migrações seguintes adicionam o estado ativo à conta, sessões, refresh tokens, autenticação multifator e trilha de auditoria. As credenciais de exemplo do Compose são somente para desenvolvimento local; configure credenciais próprias em outros ambientes.
 Configure `ADMIN_USERNAME` para uma conta existente e confiável antes de seu primeiro login; não aponte essa variável para uma conta cujo nome possa ser registrado por terceiros. A migração RBAC cria o catálogo de permissões e os papéis `admin` e `user`, concede todas as permissões ao admin e atribui `teams.read` aos usuários existentes.
 
 ### Trilha de auditoria
@@ -129,16 +131,14 @@ uvicorn app.main:app --reload
 python -m pytest --cov=app --cov-report=term-missing:skip-covered --cov-fail-under=95
 ```
 
-Em desenvolvimento, a documentação fica em `/docs` e `/redoc`. A suíte padrão usa um banco SQLite isolado em memória. Os testes de integração PostgreSQL são opcionais localmente e usam exclusivamente um banco cujo nome termina em `_test`:
+Em desenvolvimento, a documentação fica em `/docs` e `/redoc`. Toda a suíte usa PostgreSQL e cria um schema temporário exclusivo por teste no banco dedicado cujo nome termina em `_test`. Configure a URL de teste e execute todos os testes:
 
 ```powershell
-docker compose up -d postgres-test
 $env:POSTGRES_TEST_DATABASE_URL = "postgresql+psycopg://fast_api_security_test:fast_api_security_test@localhost:5433/fast_api_security_test"
-python -m pytest -m postgres
-docker compose down
+python -m pytest --cov=app --cov-report=term-missing:skip-covered --cov-fail-under=95
 ```
 
-O fixture recria as tabelas nesse banco dedicado e recusa URLs que não sejam PostgreSQL ou cujo nome não termine em `_test`. Para encerrar o serviço sem remover o volume de dados, use `docker compose down`.
+Os fixtures recusam URLs que não sejam PostgreSQL ou cujo banco não termine em `_test`; eles criam e removem somente schemas aleatórios `test_*`, nunca tabelas no schema compartilhado nem o banco. Para parar os serviços sem remover os volumes, use `docker compose down`.
 
 As listas paginadas (`/permissions`, `/permissions/roles`, `/teams` e `/sessions`) aceitam `limit` (padrão `100`, máximo `500`) e `offset` (padrão `0`), mantendo o formato de resposta como lista.
 
