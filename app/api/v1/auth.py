@@ -9,8 +9,10 @@ from app.api.dependencies import AuthContext, get_current_auth_context
 from app.core.config import settings
 from app.core.rate_limiter import (
     login_rate_limiter,
+    mfa_rate_limiter,
     password_spray_rate_limiter,
     password_reset_rate_limiter,
+    email_verification_rate_limiter,
     refresh_rate_limiter,
     registration_rate_limiter,
 )
@@ -31,6 +33,7 @@ from app.domains.authentication.schemas import (
     PasswordResetConfirm,
     PasswordResetRequest,
     PasswordResetResponse,
+    EmailVerificationRequest,
     RefreshRequest,
     SessionRead,
     Token,
@@ -41,11 +44,42 @@ from app.domains.security_audit.service import record_audit_event
 from app.domains.authentication.service import AuthService
 from app.domains.users.models import User
 from app.infrastructure.database.session import get_db
+from app.infrastructure.notifications.email import EmailDeliveryError, SMTPEmailNotifier
 from app.infrastructure.repositories.users import UserRepository
 from app.utils.request import get_client_ip as _client_ip
 
 router = APIRouter()
 auth_service = AuthService(UserRepository())
+email_notifier = SMTPEmailNotifier()
+
+
+def _prevent_sensitive_response_caching(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+def _check_email_delivery() -> None:
+    try:
+        email_notifier.check_connection()
+    except EmailDeliveryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Email delivery is temporarily unavailable",
+        ) from exc
+
+
+def _check_mfa_rate_limit(request: Request, user_id: int) -> None:
+    limit = settings.MFA_RATE_LIMIT
+    window_seconds = settings.MFA_RATE_WINDOW_SECONDS
+    mfa_rate_limiter.check(
+        f"mfa:user:{user_id}",
+        limit=limit,
+        window_seconds=window_seconds,
+    )
+    mfa_rate_limiter.check(
+        f"mfa:ip:{_client_ip(request)}",
+        limit=limit,
+        window_seconds=window_seconds,
+    )
 
 
 @router.post("/register", response_model=UserRead, status_code=201)
@@ -63,6 +97,22 @@ def register(
         window_seconds=settings.REGISTRATION_RATE_WINDOW_SECONDS,
     )
     created_user = auth_service.register(db, user)
+    if created_user.email is None:
+        raise HTTPException(status_code=500, detail="Registered user email is missing")
+    verification_token = auth_service.create_email_verification_token(
+        db,
+        created_user.id,
+    )
+    try:
+        email_notifier.send_email_verification(
+            created_user.email,
+            verification_token,
+        )
+    except EmailDeliveryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Email delivery is temporarily unavailable",
+        ) from exc
     record_audit_event(
         db,
         request,
@@ -73,13 +123,66 @@ def register(
     return created_user
 
 
+@router.get("/email/verify")
+def verify_email(
+    response: Response,
+    token: str = Query(min_length=32, max_length=256),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    _prevent_sensitive_response_caching(response)
+    response.headers["Referrer-Policy"] = "no-referrer"
+    auth_service.verify_email(db, token)
+    return {"message": "Email verified"}
+
+
+@router.post("/email/verification/request", response_model=PasswordResetResponse)
+def request_email_verification(
+    credentials: EmailVerificationRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> PasswordResetResponse:
+    _prevent_sensitive_response_caching(response)
+    email_verification_rate_limiter.check(
+        f"email-verification:ip:{_client_ip(request)}",
+        limit=settings.EMAIL_VERIFICATION_RATE_LIMIT,
+        window_seconds=settings.EMAIL_VERIFICATION_RATE_WINDOW_SECONDS,
+    )
+    verification_token = auth_service.request_email_verification(
+        db,
+        str(credentials.email).casefold(),
+    )
+    if verification_token:
+        user = auth_service.repository.get_by_email(
+            db,
+            str(credentials.email).casefold(),
+        )
+        if user and user.email:
+            try:
+                email_notifier.send_email_verification(user.email, verification_token)
+            except EmailDeliveryError as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Email delivery is temporarily unavailable",
+                ) from exc
+        else:
+            _check_email_delivery()
+    else:
+        _check_email_delivery()
+    return PasswordResetResponse(
+        message="If the account needs verification, instructions were sent",
+    )
+
+
 @router.post("/login", response_model=Token)
 def login(
     request: Request,
+    response: Response,
     form_data: OAuth2PasswordRequestForm = Depends(),
     mfa_code: str | None = Form(default=None),
     db: Session = Depends(get_db),
 ) -> Token:
+    _prevent_sensitive_response_caching(response)
     client_ip = _client_ip(request)
     try:
         login_rate_limiter.check(
@@ -186,8 +289,10 @@ def change_password(
 def request_password_reset(
     credentials: PasswordResetRequest,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ) -> PasswordResetResponse:
+    _prevent_sensitive_response_caching(response)
     password_reset_rate_limiter.check(
         f"password-reset:ip:{_client_ip(request)}",
         limit=settings.PASSWORD_RESET_RATE_LIMIT,
@@ -201,6 +306,16 @@ def request_password_reset(
         credentials.username.strip().casefold(),
     )
     reset_token = auth_service.request_password_reset(db, credentials.username)
+    if reset_token and user and user.email:
+        try:
+            email_notifier.send_password_reset(user.email, reset_token)
+        except EmailDeliveryError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Email delivery is temporarily unavailable",
+            ) from exc
+    else:
+        _check_email_delivery()
     record_audit_event(
         db,
         request,
@@ -208,10 +323,8 @@ def request_password_reset(
         "success",
         user_id=user.id if user else None,
     )
-    response_token = reset_token if not settings.is_production else None
     return PasswordResetResponse(
         message="If the account exists, password reset instructions were sent",
-        reset_token=response_token,
     )
 
 
@@ -265,9 +378,13 @@ def get_mfa_status(
 @router.post("/mfa/setup", response_model=MFASetupResponse)
 def setup_mfa(
     credentials: MFASetupRequest,
+    request: Request,
+    response: Response,
     context: AuthContext = Depends(get_current_auth_context),
     db: Session = Depends(get_db),
 ) -> MFASetupResponse:
+    _prevent_sensitive_response_caching(response)
+    _check_mfa_rate_limit(request, context.user.id)
     secret, provisioning_uri = auth_service.setup_mfa(
         db,
         context.user,
@@ -280,9 +397,12 @@ def setup_mfa(
 def enable_mfa(
     credentials: MFAEnableRequest,
     request: Request,
+    response: Response,
     context: AuthContext = Depends(get_current_auth_context),
     db: Session = Depends(get_db),
 ) -> MFARecoveryCodes:
+    _prevent_sensitive_response_caching(response)
+    _check_mfa_rate_limit(request, context.user.id)
     try:
         recovery_codes = auth_service.enable_mfa(db, context.user, credentials.code)
     except HTTPException:
@@ -309,9 +429,12 @@ def enable_mfa(
 def disable_mfa(
     credentials: MFADisableRequest,
     request: Request,
+    response: Response,
     context: AuthContext = Depends(get_current_auth_context),
     db: Session = Depends(get_db),
 ) -> Response:
+    _prevent_sensitive_response_caching(response)
+    _check_mfa_rate_limit(request, context.user.id)
     try:
         auth_service.disable_mfa(
             db,
@@ -343,8 +466,10 @@ def disable_mfa(
 def refresh(
     credentials: RefreshRequest,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ) -> Token:
+    _prevent_sensitive_response_caching(response)
     refresh_record = (
         db.scalar(
             select(RefreshToken).where(

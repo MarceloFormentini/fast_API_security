@@ -1,4 +1,5 @@
 from app.core.config import settings
+from tests.helpers import register_user
 
 
 def test_team_routes_require_authentication(client):
@@ -77,10 +78,7 @@ def test_standard_users_only_list_their_own_teams(
     assert updated.status_code == 200
 
     def register_and_login(username):
-        registration = client.post(
-            "/register",
-            json={"username": username, "password": "a-strong-test-password"},
-        )
+        registration = register_user(client, username)
         assert registration.status_code == 201
         login = client.post(
             "/login",
@@ -113,6 +111,47 @@ def test_standard_users_only_list_their_own_teams(
     assert joao_list.json() == [joao_team.json()]
     assert maria_list.status_code == 200
     assert maria_list.json() == [maria_team.json()]
+
+
+def test_teams_read_all_permission_grants_cross_owner_listing(
+    client,
+    admin_auth_headers,
+):
+    updated = client.put(
+        "/permissions/roles/user/permissions",
+        json={"permissions": ["teams.read", "teams.read.all", "teams.create"]},
+        headers=admin_auth_headers,
+    )
+    assert updated.status_code == 200
+
+    def register_and_login(username):
+        registration = register_user(client, username)
+        assert registration.status_code == 201
+        login = client.post(
+            "/login",
+            data={"username": username, "password": "a-strong-test-password"},
+        )
+        assert login.status_code == 200
+        return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    first_headers = register_and_login("global_reader_one")
+    second_headers = register_and_login("global_reader_two")
+    first_team = client.post(
+        "/teams",
+        json={"code": "GLOBAL1", "name": "First Team"},
+        headers=first_headers,
+    )
+    second_team = client.post(
+        "/teams",
+        json={"code": "GLOBAL2", "name": "Second Team"},
+        headers=second_headers,
+    )
+
+    assert first_team.status_code == second_team.status_code == 201
+    listed = client.get("/teams", headers=first_headers)
+
+    assert listed.status_code == 200
+    assert {team["code"] for team in listed.json()} == {"GLOBAL1", "GLOBAL2"}
 
 
 def test_security_headers_are_present(client):

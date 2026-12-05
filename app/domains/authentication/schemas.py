@@ -1,12 +1,13 @@
 import re
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
 class UserCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     username: str = Field(min_length=3, max_length=50)
+    email: EmailStr
     password: str = Field(min_length=12, max_length=128)
 
     @field_validator("username")
@@ -17,11 +18,24 @@ class UserCreate(BaseModel):
             raise ValueError("Username may contain letters, numbers, '.', '_' and '-'")
         return username.lower()
 
+    @field_validator("email", mode="before")
+    @classmethod
+    def trim_email(cls, value: str) -> str:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: EmailStr) -> str:
+        return str(value).casefold()
+
+
 class UserRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     username: str
+    email: str | None
+    email_verified: bool
 
 
 class Token(BaseModel):
@@ -58,6 +72,17 @@ class PasswordResetRequest(BaseModel):
     username: str | None = Field(default=None, min_length=3, max_length=50)
 
 
+class EmailVerificationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def trim_email(cls, value: str) -> str:
+        return value.strip() if isinstance(value, str) else value
+
+
 class PasswordResetConfirm(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -68,7 +93,6 @@ class PasswordResetConfirm(BaseModel):
 
 class PasswordResetResponse(BaseModel):
     message: str
-    reset_token: str | None = None
 
 
 class SessionRead(BaseModel):

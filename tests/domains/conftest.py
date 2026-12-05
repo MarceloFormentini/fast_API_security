@@ -1,14 +1,12 @@
 import pytest
 
 from app.core.config import settings
+from tests.helpers import register_user
 
 
 @pytest.fixture()
 def admin_auth_headers(client):
-    registration = client.post(
-        "/register",
-        json={"username": "test_admin", "password": "a-strong-test-password"},
-    )
+    registration = register_user(client, "test_admin")
     assert registration.status_code == 201
 
     previous_admin_username = settings.ADMIN_USERNAME

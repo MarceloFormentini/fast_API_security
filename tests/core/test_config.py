@@ -117,3 +117,45 @@ def test_invalid_token_lifetimes_are_rejected(minutes):
             ACCESS_TOKEN_EXPIRE_MINUTES=minutes,
             _env_file=None,
         )
+
+
+def test_smtp_credentials_must_be_configured_together():
+    with pytest.raises(ValidationError, match="must be configured together"):
+        Settings(
+            SECRET_KEY="a" * 40,
+            SMTP_USERNAME="mailer",
+            _env_file=None,
+        )
+
+
+def test_smtp_settings_are_loaded():
+    settings = Settings(
+        SECRET_KEY="a" * 40,
+        SMTP_HOST="smtp.example.com",
+        SMTP_PORT=465,
+        SMTP_USERNAME="mailer",
+        SMTP_PASSWORD="smtp-secret",
+        SMTP_FROM_EMAIL="security@example.com",
+        SMTP_USE_SSL=True,
+        SMTP_STARTTLS=False,
+        EMAIL_VERIFICATION_URL="https://app.example.com/email/verify",
+        _env_file=None,
+    )
+
+    assert settings.SMTP_HOST == "smtp.example.com"
+    assert settings.SMTP_PORT == 465
+    assert settings.SMTP_USERNAME == "mailer"
+    assert settings.SMTP_PASSWORD.get_secret_value() == "smtp-secret"
+    assert settings.SMTP_FROM_EMAIL == "security@example.com"
+    assert settings.SMTP_USE_SSL is True
+    assert settings.SMTP_STARTTLS is False
+    assert settings.EMAIL_VERIFICATION_URL.startswith("https://")
+
+
+def test_smtp_cannot_use_implicit_ssl_and_starttls_together():
+    with pytest.raises(ValidationError, match="cannot both be enabled"):
+        Settings(
+            SECRET_KEY="a" * 40,
+            SMTP_USE_SSL=True,
+            _env_file=None,
+        )

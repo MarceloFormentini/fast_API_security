@@ -64,6 +64,8 @@ def test_migrations_create_schema_and_preserve_legacy_user(
     user_columns = {column["name"] for column in inspector.get_columns("users")}
     assert {
         "username",
+        "email",
+        "email_verified",
         "hashed_password",
         "is_active",
         "mfa_secret",
@@ -75,6 +77,7 @@ def test_migrations_create_schema_and_preserve_legacy_user(
         "auth_sessions",
         "refresh_tokens",
         "mfa_recovery_codes",
+        "email_verification_tokens",
         "security_audit_logs",
     } <= table_names
     assert {"roles", "permissions", "role_permissions", "user_roles"} <= table_names
@@ -108,6 +111,7 @@ def test_migrations_create_schema_and_preserve_legacy_user(
         }
         assert "permissions.manage" in admin_permissions
         assert "teams.read" in admin_permissions
+        assert "teams.read.all" in admin_permissions
         assert ("user", "teams.read") in role_permissions
 
         active_users = connection.execute(
@@ -121,6 +125,10 @@ def test_migrations_create_schema_and_preserve_legacy_user(
                 )
             ).all()
             assert mfa_state == [(None, False, None)]
+            email_state = connection.execute(
+                text("SELECT email, email_verified FROM users")
+            ).all()
+            assert email_state == [(None, False)]
             legacy_roles = connection.execute(
                 text(
                     """

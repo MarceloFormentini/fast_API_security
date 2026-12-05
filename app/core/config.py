@@ -43,7 +43,21 @@ class Settings(BaseSettings):
     REFRESH_RATE_WINDOW_SECONDS: int = Field(default=300, ge=1)
     PASSWORD_RESET_RATE_LIMIT: int = Field(default=5, ge=1)
     PASSWORD_RESET_RATE_WINDOW_SECONDS: int = Field(default=3600, ge=1)
+    EMAIL_VERIFICATION_RATE_LIMIT: int = Field(default=5, ge=1)
+    EMAIL_VERIFICATION_RATE_WINDOW_SECONDS: int = Field(default=3600, ge=1)
+    MFA_RATE_LIMIT: int = Field(default=10, ge=1)
+    MFA_RATE_WINDOW_SECONDS: int = Field(default=300, ge=1)
     PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: int = Field(default=30, gt=0, le=1440)
+    EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS: int = Field(default=24, gt=0, le=168)
+    SMTP_HOST: str | None = None
+    SMTP_PORT: int = Field(default=587, ge=1, le=65535)
+    SMTP_USERNAME: str | None = None
+    SMTP_PASSWORD: SecretStr | None = None
+    SMTP_FROM_EMAIL: str | None = None
+    SMTP_USE_SSL: bool = False
+    SMTP_STARTTLS: bool = True
+    SMTP_TIMEOUT_SECONDS: int = Field(default=10, gt=0, le=120)
+    EMAIL_VERIFICATION_URL: str = "http://localhost:8000/email/verify"
     RATE_LIMITER_MAX_KEYS: int = Field(default=10000, ge=100)
 
     @field_validator("SQLALCHEMY_DATABASE_URL")
@@ -103,6 +117,10 @@ class Settings(BaseSettings):
                 raise ValueError("JWT_ACTIVE_KEY_ID must exist in JWT_KEYS")
         elif self.SECRET_KEY is None:
             raise ValueError("Configure JWT_KEYS or SECRET_KEY")
+        if (self.SMTP_USERNAME is None) != (self.SMTP_PASSWORD is None):
+            raise ValueError("SMTP_USERNAME and SMTP_PASSWORD must be configured together")
+        if self.SMTP_USE_SSL and self.SMTP_STARTTLS:
+            raise ValueError("SMTP_USE_SSL and SMTP_STARTTLS cannot both be enabled")
         return self
 
     @field_validator("ADMIN_USERNAME")

@@ -10,6 +10,7 @@ from app.api.v1.auth import _client_ip
 from app.domains.authentication.models import MFARecoveryCode
 from app.domains.security_audit.models import SecurityAuditLog
 from app.domains.users.models import User
+from tests.helpers import register_user
 
 
 def test_registration_can_be_disabled(client):
@@ -17,7 +18,11 @@ def test_registration_can_be_disabled(client):
 
     response = client.post(
         "/register",
-        json={"username": "closed_user", "password": "a-strong-test-password"},
+        json={
+            "username": "closed_user",
+            "email": "closed@example.com",
+            "password": "a-strong-test-password",
+        },
     )
 
     assert response.status_code == 403
@@ -26,11 +31,20 @@ def test_registration_can_be_disabled(client):
 def test_registration_normalizes_username_and_hides_password_hash(client):
     response = client.post(
         "/register",
-        json={"username": "New_User", "password": "a-strong-test-password"},
+        json={
+            "username": "New_User",
+            "email": "new_user@example.com",
+            "password": "a-strong-test-password",
+        },
     )
 
     assert response.status_code == 201
-    assert response.json() == {"id": 1, "username": "new_user"}
+    assert response.json() == {
+        "id": 1,
+        "username": "new_user",
+        "email": "new_user@example.com",
+        "email_verified": False,
+    }
     assert "hashed_password" not in response.json()
 
 
@@ -39,7 +53,11 @@ def test_registration_reserves_configured_admin_username(client, monkeypatch):
 
     response = client.post(
         "/register",
-        json={"username": "Root_Admin", "password": "a-strong-test-password"},
+        json={
+            "username": "Root_Admin",
+            "email": "root_admin@example.com",
+            "password": "a-strong-test-password",
+        },
     )
 
     assert response.status_code == 403
@@ -49,11 +67,19 @@ def test_registration_reserves_configured_admin_username(client, monkeypatch):
 def test_registration_rejects_invalid_username_and_short_password(client):
     invalid_username = client.post(
         "/register",
-        json={"username": "not a valid name", "password": "a-strong-test-password"},
+        json={
+            "username": "not a valid name",
+            "email": "invalid@example.com",
+            "password": "a-strong-test-password",
+        },
     )
     short_password = client.post(
         "/register",
-        json={"username": "valid_user", "password": "short"},
+        json={
+            "username": "valid_user",
+            "email": "valid_user@example.com",
+            "password": "short",
+        },
     )
 
     assert invalid_username.status_code == 422
@@ -63,7 +89,11 @@ def test_registration_rejects_invalid_username_and_short_password(client):
 def test_registration_accepts_password_over_bcrypt_byte_limit(client):
     response = client.post(
         "/register",
-        json={"username": "long_password", "password": "é" * 37},
+        json={
+            "username": "long_password",
+            "email": "long_password@example.com",
+            "password": "é" * 37,
+        },
     )
 
     assert response.status_code == 201
@@ -72,22 +102,27 @@ def test_registration_accepts_password_over_bcrypt_byte_limit(client):
 def test_duplicate_usernames_are_case_insensitive_conflicts(client):
     assert client.post(
         "/register",
-        json={"username": "Case_User", "password": "a-strong-test-password"},
+        json={
+            "username": "Case_User",
+            "email": "first_case@example.com",
+            "password": "a-strong-test-password",
+        },
     ).status_code == 201
 
     response = client.post(
         "/register",
-        json={"username": "case_user", "password": "another-strong-password"},
+        json={
+            "username": "case_user",
+            "email": "second_case@example.com",
+            "password": "another-strong-password",
+        },
     )
 
     assert response.status_code == 409
 
 
 def test_login_returns_signed_token_with_required_claims(client):
-    assert client.post(
-        "/register",
-        json={"username": "token_user", "password": "a-strong-test-password"},
-    ).status_code == 201
+    assert register_user(client, "token_user").status_code == 201
 
     response = client.post(
         "/login",
@@ -146,6 +181,7 @@ def test_totp_setup_enable_login_recovery_and_disable(
         json={"password": "a-strong-test-password"},
     )
     assert setup.status_code == 200
+    assert setup.headers["cache-control"] == "no-store"
     secret = setup.json()["secret"]
     assert setup.json()["provisioning_uri"].startswith("otpauth://totp/")
     with db_session_factory() as db:
@@ -176,6 +212,7 @@ def test_totp_setup_enable_login_recovery_and_disable(
         json={"code": totp_code},
     )
     assert enabled.status_code == 200
+    assert enabled.headers["cache-control"] == "no-store"
     recovery_codes = enabled.json()["recovery_codes"]
     assert len(recovery_codes) == 10
     assert client.get("/mfa", headers=auth_headers).json() == {"enabled": True}
@@ -247,6 +284,29 @@ def test_totp_setup_enable_login_recovery_and_disable(
         assert all(code not in str(events) for code in recovery_codes)
 
 
+    def test_mfa_management_endpoints_are_rate_limited_and_not_cached(
+        client,
+        auth_headers,
+        monkeypatch,
+    ):
+        monkeypatch.setattr(settings, "MFA_RATE_LIMIT", 1)
+
+        setup = client.post(
+            "/mfa/setup",
+            headers=auth_headers,
+            json={"password": "a-strong-test-password"},
+        )
+        blocked = client.post(
+            "/mfa/enable",
+            headers=auth_headers,
+            json={"code": "000000"},
+        )
+
+        assert setup.status_code == 200
+        assert setup.headers["cache-control"] == "no-store"
+        assert blocked.status_code == 429
+
+
 def test_mfa_disable_requires_password_and_enabled_mfa(
     client,
     auth_headers,
@@ -294,10 +354,7 @@ def test_login_has_same_error_for_unknown_user_and_wrong_password(client):
         "/login",
         data={"username": "missing_user", "password": "a-strong-test-password"},
     )
-    assert client.post(
-        "/register",
-        json={"username": "known_user", "password": "a-strong-test-password"},
-    ).status_code == 201
+    assert register_user(client, "known_user").status_code == 201
     wrong_password = client.post(
         "/login",
         data={"username": "known_user", "password": "a-different-test-password"},
@@ -532,11 +589,9 @@ def test_change_password_requires_current_password_and_revokes_sessions(
 def test_password_reset_request_and_confirm(
     client,
     db_session_factory,
+    email_outbox,
 ):
-    assert client.post(
-        "/register",
-        json={"username": "reset_user", "password": "a-strong-test-password"},
-    ).status_code == 201
+    assert register_user(client, "reset_user").status_code == 201
 
     login = client.post(
         "/login",
@@ -550,7 +605,8 @@ def test_password_reset_request_and_confirm(
         json={"username": "reset_user"},
     )
     assert request.status_code == 200
-    reset_token = request.json()["reset_token"]
+    assert "reset_token" not in request.json()
+    reset_token = email_outbox["reset"][-1][1]
     assert reset_token
 
     confirm = client.post(
@@ -637,10 +693,7 @@ def test_deactivated_user_cannot_use_existing_token(
 
 
 def test_deactivated_user_cannot_login(client, db_session_factory):
-    assert client.post(
-        "/register",
-        json={"username": "inactive_login", "password": "a-strong-test-password"},
-    ).status_code == 201
+    assert register_user(client, "inactive_login").status_code == 201
     with db_session_factory() as db:
         user = db.query(User).filter_by(username="inactive_login").one()
         user.is_active = False

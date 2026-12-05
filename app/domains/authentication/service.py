@@ -32,12 +32,14 @@ from app.core.security import (
 )
 from app.domains.authentication.models import (
     AuthSession,
+    EmailVerificationToken,
     MFARecoveryCode,
     PasswordResetToken,
     RefreshToken,
 )
 from app.domains.users.models import User
 from app.domains.authentication.schemas import Token, UserCreate
+from app.domains.authentication.email_validation import validate_registration_email
 from app.infrastructure.repositories.users import UserRepository
 
 logger = logging.getLogger(__name__)
@@ -83,7 +85,12 @@ class AuthService:
     ) -> str:
         normalized_username = username.strip().casefold()
         user = self.repository.get_by_username(db, normalized_username)
-        if user is None or not user.is_active:
+        if (
+            user is None
+            or not user.is_active
+            or not user.email_verified
+            or user.email is None
+        ):
             return ""
 
         now = _utc_now()
@@ -116,6 +123,68 @@ class AuthService:
         )
         db.commit()
         return raw_token
+
+    def request_email_verification(self, db: Session, email: str) -> str:
+        user = self.repository.get_by_email(db, email.casefold())
+        if user is None or user.email_verified:
+            return ""
+        return self.create_email_verification_token(db, user.id)
+
+    def create_email_verification_token(self, db: Session, user_id: int) -> str:
+        user = self.repository.get_by_id(db, user_id)
+        if user is None or user.email is None or user.email_verified:
+            return ""
+
+        now = _utc_now()
+        raw_token = create_refresh_token()
+        db.execute(
+            delete(EmailVerificationToken).where(
+                EmailVerificationToken.user_id == user_id,
+            )
+        )
+        db.add(
+            EmailVerificationToken(
+                user_id=user_id,
+                token_hash=hash_refresh_token(raw_token),
+                created_at=now,
+                expires_at=now
+                + timedelta(hours=settings.EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS),
+            )
+        )
+        db.commit()
+        return raw_token
+
+    def verify_email(self, db: Session, raw_token: str) -> None:
+        now = _utc_now()
+        verification_token = db.scalar(
+            select(EmailVerificationToken).where(
+                EmailVerificationToken.token_hash == hash_refresh_token(raw_token),
+            )
+        )
+        if (
+            verification_token is None
+            or verification_token.consumed_at is not None
+            or _is_expired(verification_token.expires_at, now)
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid or expired email verification token",
+            )
+
+        user = self.repository.get_by_id(db, verification_token.user_id)
+        if user is None or user.email is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid or expired email verification token",
+            )
+        user.email_verified = True
+        verification_token.consumed_at = now
+        db.execute(
+            delete(EmailVerificationToken).where(
+                EmailVerificationToken.user_id == user.id,
+            )
+        )
+        db.commit()
 
     def confirm_password_reset(
         self,
@@ -158,11 +227,15 @@ class AuthService:
 
         if self.repository.get_by_username(db, user_data.username):
             raise HTTPException(status_code=409, detail="Username already registered")
+        validated_email = validate_registration_email(str(user_data.email))
+        if self.repository.get_by_email(db, validated_email):
+            raise HTTPException(status_code=409, detail="Email already registered")
 
         try:
             user = self.repository.create(
                 db,
                 username=user_data.username,
+                email=validated_email,
                 password=user_data.password,
             )
             db.commit()
@@ -172,7 +245,7 @@ class AuthService:
             db.rollback()
             raise HTTPException(
                 status_code=409,
-                detail="Username already registered",
+                detail="Username or email already registered",
             ) from exc
 
     def authenticate(
@@ -194,6 +267,8 @@ class AuthService:
         if user is None or not user.is_active or not password_is_valid:
             logger.warning("Authentication failed")
             raise HTTPException(status_code=401, detail="Invalid credentials")
+        if user.email is not None and not user.email_verified:
+            raise HTTPException(status_code=403, detail="Email verification required")
 
         if user.mfa_enabled:
             self._consume_mfa_code(db, user, mfa_code)

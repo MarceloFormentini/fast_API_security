@@ -4,13 +4,11 @@ from app.core.security import hash_refresh_token
 from app.core.config import settings
 from app.domains.authentication.models import AuthSession, RefreshToken
 from app.domains.users.models import User
+from tests.helpers import register_user
 
 
 def _login(client, username, user_agent):
-    registration = client.post(
-        "/register",
-        json={"username": username, "password": "a-strong-test-password"},
-    )
+    registration = register_user(client, username)
     assert registration.status_code == 201
     response = client.post(
         "/login",
@@ -183,10 +181,7 @@ def test_refresh_is_rate_limited(client, monkeypatch):
 
 def test_user_cannot_revoke_another_users_session(client, db_session_factory):
     first = _login(client, "session_owner", "Owner Device")
-    second_registration = client.post(
-        "/register",
-        json={"username": "session_other", "password": "a-strong-test-password"},
-    )
+    second_registration = register_user(client, "session_other")
     assert second_registration.status_code == 201
     second_login = client.post(
         "/login",

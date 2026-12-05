@@ -1,12 +1,18 @@
-from app.domains.authorization.service import PERMISSION_CATALOG
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+from fastapi import HTTPException
+
+from app.domains.authorization.service import (
+    PERMISSION_CATALOG,
+    update_user_roles,
+)
 from app.domains.users.models import User
+from tests.helpers import register_user
 
 
 def _register_and_login(client, username):
-    registration = client.post(
-        "/register",
-        json={"username": username, "password": "a-strong-test-password"},
-    )
+    registration = register_user(client, username)
     assert registration.status_code == 201
     login = client.post(
         "/login",
@@ -169,3 +175,49 @@ def test_admin_endpoints_validate_roles_permissions_and_prevent_lockout(
         headers=admin_auth_headers,
     )
     assert last_admin_removal.status_code == 409
+
+
+def test_concurrent_admin_removals_preserve_one_active_admin(
+    client,
+    admin_auth_headers,
+    db_session_factory,
+):
+    registration = register_user(client, "second_admin")
+    assert registration.status_code == 201
+    with db_session_factory() as db:
+        first_admin_id = db.query(User).filter_by(username="test_admin").one().id
+        second_admin_id = db.query(User).filter_by(username="second_admin").one().id
+
+    assigned = client.put(
+        f"/permissions/users/{second_admin_id}/roles",
+        json={"roles": ["admin"]},
+        headers=admin_auth_headers,
+    )
+    assert assigned.status_code == 200
+    barrier = Barrier(2)
+
+    def remove_admin(user_id):
+        barrier.wait(timeout=5)
+
+        with db_session_factory() as db:
+            try:
+                update_user_roles(db, user_id, {"user"})
+                return "updated"
+            except HTTPException as error:
+                return error.status_code
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(
+            executor.map(remove_admin, [first_admin_id, second_admin_id])
+        )
+
+    assert sorted(results, key=str) == [409, "updated"]
+    with db_session_factory() as db:
+        admin_count = (
+            db.query(User)
+            .filter(User.is_active.is_(True))
+            .join(User.roles)
+            .filter_by(name="admin")
+            .count()
+        )
+    assert admin_count == 1

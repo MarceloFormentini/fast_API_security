@@ -91,6 +91,17 @@ Configurações disponíveis:
 | `PASSWORD_RESET_RATE_LIMIT` | `5` | Número máximo de solicitações de recuperação por IP |
 | `PASSWORD_RESET_RATE_WINDOW_SECONDS` | `3600` | Janela do limite de recuperação de senha |
 | `PASSWORD_RESET_TOKEN_EXPIRE_MINUTES` | `30` | Validade dos tokens de recuperação, máximo de 24 horas |
+| `EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS` | `24` | Validade do link de verificação, máximo de 7 dias |
+| `EMAIL_VERIFICATION_RATE_LIMIT` | `5` | Solicitações de reenvio de verificação por IP |
+| `EMAIL_VERIFICATION_RATE_WINDOW_SECONDS` | `3600` | Janela do limite de reenvio de verificação |
+| `SMTP_HOST` | Não definido | Servidor SMTP; obrigatório para cadastro e envio de e-mail |
+| `SMTP_PORT` | `587` | Porta SMTP |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | Não definidos | Credenciais SMTP opcionais; devem ser configuradas em conjunto |
+| `SMTP_FROM_EMAIL` | Não definido | Endereço remetente obrigatório para entrega |
+| `SMTP_USE_SSL` | `false` | Usa TLS implícito (por exemplo, porta 465); desativa `SMTP_STARTTLS` |
+| `SMTP_STARTTLS` | `true` | Habilita STARTTLS na conexão SMTP |
+| `SMTP_TIMEOUT_SECONDS` | `10` | Timeout da conexão SMTP |
+| `EMAIL_VERIFICATION_URL` | `http://localhost:8000/email/verify` | URL base do endpoint de confirmação incluída no e-mail |
 
 O cadastro público está desligado por padrão. Habilite-o apenas se esse for o fluxo esperado; em produção, prefira criação de contas por convite ou por uma operação administrativa autenticada.
 Quando `ADMIN_USERNAME` estiver configurado, esse username é reservado no cadastro público. Ele só recebe o papel `admin` após uma autenticação válida.
@@ -99,7 +110,9 @@ Quando `ADMIN_USERNAME` estiver configurado, esse username é reservado no cadas
 
 Usuários autenticados podem alterar a senha em `POST /password/change` enviando `current_password` e `new_password`. O endpoint revoga todas as sessões do usuário após a alteração.
 
-A recuperação usa `POST /forgot-password` com `username` e, em seguida, `POST /reset-password` com `token` e `new_password`. Em `development` e `test`, a resposta da solicitação inclui `reset_token` para facilitar o exercício do fluxo; em `production`, o token não é exposto pela API. Os tokens são armazenados apenas com hash e são invalidados após o uso ou quando uma nova solicitação é criada.
+A recuperação usa `POST /forgot-password` com `username` e, em seguida, `POST /reset-password` com `token` e `new_password`. O token é enviado somente ao e-mail verificado da conta; a API nunca o inclui na resposta. Tokens são armazenados somente com hash, expiram e são invalidados após uso ou nova solicitação.
+
+O cadastro exige um e-mail sintaticamente válido, com domínio que aceite e-mail, e rejeita domínios conhecidos de e-mail descartável. Um link de uso único enviado por SMTP confirma a posse do endereço; contas novas não verificadas não podem entrar. Configure `SMTP_HOST` e `SMTP_FROM_EMAIL` (e, quando necessário, credenciais SMTP) antes de habilitar o cadastro. Solicitações de reenvio usam `POST /email/verification/request`; a confirmação é `GET /email/verify?token=...`. Contas criadas antes desta migração mantêm o login existente, mas só poderão recuperar a senha por e-mail após receberem e verificarem um endereço.
 
 ### Limitação de taxa em produção
 
@@ -165,11 +178,14 @@ Cada execução publica no resumo do workflow os percentuais de linhas e branche
 ```json
 {
   "username": "joao",
+  "email": "joao@example.com",
   "password": "uma-senha-longa-e-unica"
 }
 ```
 
-O nome de usuário é normalizado para minúsculas e aceita de 3 a 50 caracteres ASCII alfanuméricos, ponto, hífen e sublinhado. A senha exige ao menos 12 caracteres e aceita até 128 caracteres; hashes novos usam Argon2id. As respostas nunca incluem o hash da senha.
+O nome de usuário é normalizado para minúsculas e aceita de 3 a 50 caracteres ASCII alfanuméricos, ponto, hífen e sublinhado. O e-mail deve ter domínio que receba mensagens e não pode pertencer à lista de domínios descartáveis; a conta só pode entrar após confirmar o link enviado ao endereço. A senha exige ao menos 12 caracteres e aceita até 128 caracteres; hashes novos usam Argon2id. As respostas nunca incluem o hash da senha.
+
+Se o e-mail de confirmação precisar ser reenviado, use `POST /email/verification/request` com `{"email":"joao@example.com"}`. O link recebido chama `GET /email/verify?token=...`.
 
 ### Login
 

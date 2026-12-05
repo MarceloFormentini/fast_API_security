@@ -15,6 +15,7 @@ PERMISSION_CATALOG = {
     "users.update": "Update users",
     "users.delete": "Delete users",
     "teams.read": "View teams",
+    "teams.read.all": "View all teams",
     "teams.create": "Create teams",
     "teams.update": "Update teams",
     "teams.delete": "Delete teams",
@@ -160,6 +161,12 @@ def update_user_roles(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
+
+    db.scalar(
+        select(Role.id)
+        .where(Role.name == "admin")
+        .with_for_update()
+    )
 
     roles = list(
         db.scalars(select(Role).where(Role.name.in_(role_names))).all()

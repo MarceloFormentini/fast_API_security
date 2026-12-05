@@ -6,13 +6,11 @@ from app.core.config import settings
 from app.domains.security_audit.models import SecurityAuditLog
 from app.domains.users.models import User
 from app.utils.request import get_client_ip
+from tests.helpers import register_user
 
 
 def _register_and_login(client, username):
-    registration = client.post(
-        "/register",
-        json={"username": username, "password": "a-strong-test-password"},
-    )
+    registration = register_user(client, username)
     assert registration.status_code == 201
     login = client.post(
         "/login",
@@ -26,10 +24,7 @@ def test_authentication_audit_records_context_without_credentials(
     client,
     db_session_factory,
 ):
-    registration = client.post(
-        "/register",
-        json={"username": "audited_user", "password": "a-strong-test-password"},
-    )
+    registration = register_user(client, "audited_user")
     assert registration.status_code == 201
 
     correlation_id = "0b364d12-19da-4815-8357-36041816af39"
@@ -101,10 +96,7 @@ def test_audit_records_team_and_authorization_changes(
     )
     assert permission_update.status_code == 200
 
-    registration = client.post(
-        "/register",
-        json={"username": "role_audit_target", "password": "a-strong-test-password"},
-    )
+    registration = register_user(client, "role_audit_target")
     assert registration.status_code == 201
     with db_session_factory() as db:
         actor = db.query(User).filter_by(username="test_admin").one()

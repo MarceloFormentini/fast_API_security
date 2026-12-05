@@ -14,6 +14,9 @@ class UserRepository:
     def get_by_id(self, db: Session, user_id: int) -> User | None:
         return db.get(User, user_id)
 
+    def get_by_email(self, db: Session, email: str) -> User | None:
+        return db.scalar(select(User).where(User.email == email))
+
     def update_password_hash(
         self,
         db: Session,
@@ -28,10 +31,12 @@ class UserRepository:
         username: str,
         password: str,
         role_names: list[str] | None = None,
+        email: str | None = None,
     ) -> User:
         ensure_default_authorization(db)
         user = User(
             username=username,
+            email=email,
             hashed_password=hash_password(password),
         )
         db.add(user)

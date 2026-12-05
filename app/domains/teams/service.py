@@ -3,7 +3,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.domains.authorization.models import Role, user_roles
+from app.domains.authorization.models import Permission, role_permissions, user_roles
 from app.domains.teams.models import Team
 from app.domains.teams.schemas import TeamCreate
 from app.infrastructure.repositories.teams import TeamRepository
@@ -45,16 +45,20 @@ class TeamService:
         offset: int = 0,
     ) -> list[Team]:
         if user_id is not None:
-            is_admin = db.scalar(
-                select(Role.id)
-                .join(user_roles, user_roles.c.role_id == Role.id)
+            can_read_all = db.scalar(
+                select(Permission.id)
+                .join(
+                    role_permissions,
+                    role_permissions.c.permission_id == Permission.id,
+                )
+                .join(user_roles, user_roles.c.role_id == role_permissions.c.role_id)
                 .where(
                     user_roles.c.user_id == user_id,
-                    Role.name == "admin",
+                    Permission.name == "teams.read.all",
                 )
                 .limit(1)
             ) is not None
-            if not is_admin:
+            if not can_read_all:
                 return self.repository.list(
                     db,
                     owner_id=user_id,

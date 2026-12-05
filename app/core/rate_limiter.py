@@ -12,7 +12,7 @@ class InMemoryRateLimiter:
     """Atomic per-process limiter; bounded and suitable for a single worker."""
 
     def __init__(self, max_keys: int = 10000) -> None:
-        self._attempts: dict[str, deque[float]] = {}
+        self._attempts: dict[str, deque[tuple[float, int]]] = {}
         self._lock = Lock()
         self._next_cleanup = 0.0
         self._max_keys = max_keys
@@ -26,27 +26,36 @@ class InMemoryRateLimiter:
                 self._cleanup(now)
                 self._next_cleanup = now + 60
 
-            attempts = self._attempts.setdefault(key_hash, deque())
             cutoff = now - window_seconds
-            while attempts and attempts[0] <= cutoff:
+            attempts = self._attempts.get(key_hash)
+            while attempts and attempts[0][0] <= cutoff:
                 attempts.popleft()
             if not attempts:
-                del self._attempts[key_hash]
+                self._attempts.pop(key_hash, None)
+                attempts = None
+
+            if attempts is None:
+                if len(self._attempts) >= self._max_keys:
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Rate limiter capacity reached. Try again later.",
+                        headers={"Retry-After": "60"},
+                    )
                 attempts = deque()
                 self._attempts[key_hash] = attempts
 
             if len(attempts) >= limit:
-                retry_after = max(1, int(window_seconds - (now - attempts[0])))
+                retry_after = max(
+                    1,
+                    int(window_seconds - (now - attempts[0][0])),
+                )
                 raise HTTPException(
                     status_code=429,
                     detail="Too many requests. Try again later.",
                     headers={"Retry-After": str(retry_after)},
                 )
 
-            attempts.append(now)
-            if len(self._attempts) > self._max_keys:
-                oldest_key = next(iter(self._attempts))
-                del self._attempts[oldest_key]
+            attempts.append((now, window_seconds))
 
     def clear(self) -> None:
         with self._lock:
@@ -60,7 +69,7 @@ class InMemoryRateLimiter:
 
     def _cleanup(self, now: float) -> None:
         for key, attempts in list(self._attempts.items()):
-            while attempts and now - attempts[0] > 3600:
+            while attempts and now - attempts[0][0] >= attempts[0][1]:
                 attempts.popleft()
             if not attempts:
                 del self._attempts[key]
@@ -72,3 +81,5 @@ login_rate_limiter = InMemoryRateLimiter(settings.RATE_LIMITER_MAX_KEYS)
 password_spray_rate_limiter = InMemoryRateLimiter(settings.RATE_LIMITER_MAX_KEYS)
 refresh_rate_limiter = InMemoryRateLimiter(settings.RATE_LIMITER_MAX_KEYS)
 password_reset_rate_limiter = InMemoryRateLimiter(settings.RATE_LIMITER_MAX_KEYS)
+email_verification_rate_limiter = InMemoryRateLimiter(settings.RATE_LIMITER_MAX_KEYS)
+mfa_rate_limiter = InMemoryRateLimiter(settings.RATE_LIMITER_MAX_KEYS)

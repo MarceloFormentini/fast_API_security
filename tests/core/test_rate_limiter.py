@@ -83,7 +83,37 @@ def test_limiter_bounds_the_number_of_tracked_keys():
     limiter = InMemoryRateLimiter(max_keys=2)
     limiter.check("first", limit=100, window_seconds=60)
     limiter.check("second", limit=100, window_seconds=60)
-    limiter.check("third", limit=100, window_seconds=60)
+
+    with pytest.raises(HTTPException) as error:
+        limiter.check("third", limit=100, window_seconds=60)
+
+    assert len(limiter._attempts) == 2
+    assert error.value.status_code == 503
+
+
+def test_capacity_does_not_reset_an_active_rate_limit():
+    limiter = InMemoryRateLimiter(max_keys=1)
+    limiter.check("active", limit=1, window_seconds=60)
+
+    with pytest.raises(HTTPException) as capacity_error:
+        limiter.check("new", limit=1, window_seconds=60)
+    with pytest.raises(HTTPException) as limit_error:
+        limiter.check("active", limit=1, window_seconds=60)
+
+    assert capacity_error.value.status_code == 503
+    assert limit_error.value.status_code == 429
+
+
+def test_periodic_cleanup_preserves_attempts_with_long_windows(monkeypatch):
+    import app.core.rate_limiter as rate_limiter_module
+
+    now = [100.0]
+    monkeypatch.setattr(rate_limiter_module, "monotonic", lambda: now[0])
+    limiter = InMemoryRateLimiter()
+    limiter.check("long-window", limit=1, window_seconds=7200)
+
+    now[0] += 3601
+    limiter.check("another-key", limit=1, window_seconds=60)
 
     assert len(limiter._attempts) == 2
 

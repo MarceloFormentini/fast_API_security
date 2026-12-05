@@ -1,6 +1,5 @@
 import os
 from uuid import uuid4
-
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
@@ -9,12 +8,16 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.rate_limiter import (
     login_rate_limiter,
+    mfa_rate_limiter,
     password_spray_rate_limiter,
     password_reset_rate_limiter,
+    email_verification_rate_limiter,
     refresh_rate_limiter,
     registration_rate_limiter,
 )
 from app.core.config import settings
+from app.api.v1 import auth as auth_routes
+from app.domains.authentication import service as auth_service_module
 from app.infrastructure.database.session import Base, get_db
 from app.main import app
 
@@ -74,7 +77,29 @@ def db_session_factory(postgres_engine):
 
 
 @pytest.fixture()
-def client(db_session_factory):
+def email_outbox(monkeypatch):
+    outbox = {"verification": [], "reset": []}
+    monkeypatch.setattr(
+        auth_routes.email_notifier,
+        "send_email_verification",
+        lambda recipient, token: outbox["verification"].append((recipient, token)),
+    )
+    monkeypatch.setattr(
+        auth_routes.email_notifier,
+        "send_password_reset",
+        lambda recipient, token: outbox["reset"].append((recipient, token)),
+    )
+    monkeypatch.setattr(auth_routes.email_notifier, "check_connection", lambda: None)
+    monkeypatch.setattr(
+        auth_service_module,
+        "validate_registration_email",
+        lambda email: email.casefold(),
+    )
+    return outbox
+
+
+@pytest.fixture()
+def client(db_session_factory, email_outbox):
     registration_enabled = settings.ALLOW_PUBLIC_REGISTRATION
     settings.ALLOW_PUBLIC_REGISTRATION = True
 
@@ -90,9 +115,12 @@ def client(db_session_factory):
     login_rate_limiter.clear()
     password_spray_rate_limiter.clear()
     password_reset_rate_limiter.clear()
+    email_verification_rate_limiter.clear()
     refresh_rate_limiter.clear()
+    mfa_rate_limiter.clear()
     try:
         with TestClient(app) as test_client:
+            test_client.email_outbox = email_outbox
             yield test_client
     finally:
         app.dependency_overrides.clear()
@@ -102,14 +130,15 @@ def client(db_session_factory):
         password_spray_rate_limiter.clear()
         password_reset_rate_limiter.clear()
         refresh_rate_limiter.clear()
+        email_verification_rate_limiter.clear()
+        mfa_rate_limiter.clear()
 
 
 @pytest.fixture()
 def auth_headers(client):
-    registration = client.post(
-        "/register",
-        json={"username": "test_user", "password": "a-strong-test-password"},
-    )
+    from tests.helpers import register_user
+
+    registration = register_user(client, "test_user")
     assert registration.status_code == 201
 
     login = client.post(
