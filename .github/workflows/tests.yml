@@ -51,7 +51,7 @@ jobs:
       POSTGRES_TEST_DATABASE_URL: "postgresql+psycopg://fast_api_security_test:fast_api_security_test@localhost:5432/fast_api_security_test"
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -111,7 +111,7 @@ jobs:
       contents: read
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
         uses: actions/setup-python@v5
