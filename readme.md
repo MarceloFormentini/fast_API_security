@@ -3,7 +3,7 @@
 [![Testes e cobertura](https://github.com/MarceloFormentini/fast_API_security/actions/workflows/tests.yml/badge.svg)](https://github.com/MarceloFormentini/fast_API_security/actions/workflows/tests.yml)
 ![Meta de cobertura: 95%](https://img.shields.io/badge/cobertura-m%C3%ADnima%2095%25-blue)
 
-API de exemplo com cadastro opcional de usuários, login por formulário OAuth2, tokens JWT Bearer e rotas protegidas para gerenciamento de times. O projeto é uma base de aprendizado; a limitação de requisições local não deve ser usada como controle distribuído em produção.
+API de exemplo com cadastro opcional de usuários, login por formulário OAuth2, tokens JWT Bearer e rotas protegidas para gerenciamento de times. Os limites de requisições são aplicados em Redis de forma atômica e compartilhada entre workers.
 
 ## Organização
 
@@ -87,7 +87,9 @@ Configurações disponíveis:
 | `PASSWORD_SPRAY_WINDOW_SECONDS` | `900` | Janela da proteção contra password spraying |
 | `REFRESH_RATE_LIMIT` | `30` | Número máximo de tentativas de refresh por IP na janela |
 | `REFRESH_RATE_WINDOW_SECONDS` | `300` | Janela do limite de refresh por IP |
-| `RATE_LIMITER_MAX_KEYS` | `10000` | Número máximo de chaves mantidas por cada limitador em memória |
+| `RATE_LIMITER_REDIS_URL` | `redis://localhost:6379/0` | Redis compartilhado usado para aplicar limites de requisição entre workers; suporta `redis://` e `rediss://` |
+| `RATE_LIMITER_KEY_PREFIX` | `fast-api-security` | Prefixo de namespace para as chaves de limite no Redis |
+| `RATE_LIMITER_MAX_KEYS` | `10000` | Máximo de chaves ativas por limitador; ao atingir o teto, novas chaves recebem HTTP 503 sem limpar limites ativos |
 | `PASSWORD_RESET_RATE_LIMIT` | `5` | Número máximo de solicitações de recuperação por IP |
 | `PASSWORD_RESET_RATE_WINDOW_SECONDS` | `3600` | Janela do limite de recuperação de senha |
 | `PASSWORD_RESET_TOKEN_EXPIRE_MINUTES` | `30` | Validade dos tokens de recuperação, máximo de 24 horas |
@@ -116,14 +118,14 @@ O cadastro exige um e-mail sintaticamente válido, com domínio que aceite e-mai
 
 ### Limitação de taxa em produção
 
-Os limitadores de cadastro, login, password spraying e refresh são armazenados em memória dentro de cada processo. Em execução com apenas um worker são suficientes para esta referência; com múltiplos workers ou instâncias, use um proxy ou balanceador com limitação compartilhada, ou substitua `InMemoryRateLimiter` por um backend distribuído antes de expor a API publicamente.
+Os limites são mantidos em Redis com janelas deslizantes e operações atômicas, compartilhadas entre workers e instâncias. Configure `RATE_LIMITER_REDIS_URL` para o Redis comum a todos os processos; indisponibilidade do serviço retorna HTTP 503 para que as rotas protegidas não operem sem limite.
 
 ## Banco de dados
 
 O projeto usa exclusivamente PostgreSQL; URLs SQLite são recusadas na configuração. As tabelas não são criadas durante a importação da aplicação. Para iniciar os bancos locais e configurar a aplicação:
 
 ```powershell
-docker compose up -d postgres postgres-test
+docker compose up -d redis postgres postgres-test
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 alembic upgrade head
 ```
@@ -138,6 +140,12 @@ Aplique `alembic upgrade head` para criar `security_audit_logs`. A tabela regist
 O campo `application_id` fica disponível para futura integração com aplicações cadastradas. Os metadados adicionais são selecionados explicitamente por evento. Senhas, tokens, códigos MFA, segredos TOTP e códigos de recuperação não são gravados. O modelo e `record_audit_event` podem ser reutilizados por novos serviços; passe somente metadados curados e não secretos em `details`.
 
 ## Executar e testar
+
+O rate limiter precisa de Redis compartilhado entre as instâncias. Configure
+`RATE_LIMITER_REDIS_URL` com uma URL `redis://` ou `rediss://`; se Redis não
+estiver disponível, os endpoints protegidos pelo limite respondem HTTP 503
+(fail closed). Para desenvolvimento, `docker compose up -d redis` inicia o
+serviço local.
 
 ```powershell
 uvicorn app.main:app --reload
@@ -164,6 +172,10 @@ python -m pytest --cov=app --cov-report=term-missing --cov-report=html --cov-rep
 Abra `htmlcov/index.html` para navegar pela cobertura linha a linha.
 
 ## CI e indicadores de cobertura
+
+Além da matriz de testes, o workflow executa Ruff para verificações estáticas,
+Bandit para análise de segurança do código Python e pip-audit para vulnerabilidades
+conhecidas nas dependências.
 
 O GitHub Actions em `.github/workflows/tests.yml` executa a suíte em Python 3.10, 3.11, 3.12 e 3.13 a cada `push` (commits enviados ao GitHub), em pull requests e por execução manual. O pipeline falha se a cobertura total (linhas e branches) de `app/` ficar abaixo de **95%**. As opções de testes e cobertura estão em `pyproject.toml`.
 
@@ -236,11 +248,11 @@ Esses endpoints exigem `permissions.manage`. Essa permissão não pode ser remov
 - Senhas novas usam Argon2id com 3 iterações, 64 MiB de memória e paralelismo 4. A política atual aceita senhas de 12 a 128 caracteres, sem o limite de 72 bytes do bcrypt.
 - Hashes bcrypt existentes continuam verificáveis e são substituídos por Argon2id após o primeiro login bem-sucedido. Hashes Argon2id são verificados e podem ser atualizados automaticamente se os parâmetros configurados mudarem.
 - JWTs de acesso aceitam somente HS256, exigem emissor, audiência e claims temporais, duram 15 minutos por padrão e estão vinculados a uma sessão revogável. O cabeçalho `kid` escolhe a chave do chaveiro; chaves desconhecidas são rejeitadas.
-- O login aplica limites independentes por IP e usuário, além de um limite agregado por IP contra password spraying. Os contadores são configuráveis e permanecem limitados em quantidade por processo.
+- O login aplica limites independentes por IP e usuário, além de um limite agregado por IP contra password spraying. Os contadores são configuráveis, sincronizados via Redis e limitados em quantidade por limitador.
 - `TRUSTED_PROXY_IPS` aceita IPs ou redes CIDR separados por vírgula. Na cadeia `X-Forwarded-For`, o último endereço não confiável só é usado quando o IP direto da conexão está nessa lista.
 - Refresh tokens aleatórios são armazenados somente como hashes, rotacionados em cada uso e invalidados por sessão, por usuário ou após detecção de reutilização. Cada refresh token consumido é mantido para detectar replay durante a vida da sessão.
 - Segredos TOTP são criptografados com Fernet; códigos de recuperação são armazenados somente como hashes e consumidos atomicamente. Contadores TOTP impedem a reutilização do mesmo código dentro da janela de validade.
-- Login e cadastro têm limites de requisição atômicos dentro de um processo. **Esse armazenamento em memória não sincroniza workers nem instâncias**; em produção, substitua-o por Redis ou por um gateway com armazenamento compartilhado.
+- Login e cadastro usam limites atômicos no Redis compartilhado entre workers e instâncias; sem Redis, as rotas protegidas falham com HTTP 503.
 - A aplicação não confia automaticamente em `X-Forwarded-For`. Configure o proxy e a extração de IP de forma explícita antes de depender de limites por endereço.
 - JWT é enviado como Bearer no cabeçalho, não como cookie. Portanto, o servidor não implementa CSRF para cookies nem fingerprint por IP/User-Agent. Se o cliente usar cookies, será necessário projetar proteção CSRF e atributos `Secure`, `HttpOnly` e `SameSite`.
 - CSP e demais headers são aplicados às respostas; eles não substituem autorização ou codificação contextual no frontend. HSTS e redirecionamento HTTPS devem ser configurados no proxy/servidor TLS.

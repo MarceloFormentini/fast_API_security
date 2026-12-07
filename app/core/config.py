@@ -1,5 +1,6 @@
 import re
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -58,7 +59,27 @@ class Settings(BaseSettings):
     SMTP_STARTTLS: bool = True
     SMTP_TIMEOUT_SECONDS: int = Field(default=10, gt=0, le=120)
     EMAIL_VERIFICATION_URL: str = "http://localhost:8000/email/verify"
+    RATE_LIMITER_REDIS_URL: str = "redis://localhost:6379/0"
+    RATE_LIMITER_KEY_PREFIX: str = "fast-api-security"
     RATE_LIMITER_MAX_KEYS: int = Field(default=10000, ge=100)
+
+    @field_validator("RATE_LIMITER_REDIS_URL")
+    @classmethod
+    def validate_rate_limiter_redis_url(cls, value: str) -> str:
+        url = urlsplit(value)
+        if url.scheme not in {"redis", "rediss"} or not url.hostname:
+            raise ValueError(
+                "RATE_LIMITER_REDIS_URL must be a redis:// or rediss:// URL"
+            )
+        return value
+
+    @field_validator("RATE_LIMITER_KEY_PREFIX")
+    @classmethod
+    def validate_rate_limiter_key_prefix(cls, value: str) -> str:
+        prefix = value.strip()
+        if not prefix or any(character.isspace() for character in prefix):
+            raise ValueError("RATE_LIMITER_KEY_PREFIX must be non-empty without spaces")
+        return prefix
 
     @field_validator("SQLALCHEMY_DATABASE_URL")
     @classmethod

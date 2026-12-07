@@ -1,9 +1,16 @@
 [tool.pytest.ini_options]
-minversion = "8.0"
+minversion = "9.0.3"
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 addopts = ["--strict-config", "--strict-markers"]
 markers = ["postgres: tests verifying PostgreSQL-specific database behavior"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
 
 [tool.coverage.run]
 branch = true

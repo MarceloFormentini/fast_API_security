@@ -90,6 +90,37 @@ def test_sqlite_database_urls_are_rejected():
         )
 
 
+def test_rate_limiter_redis_url_must_use_redis_scheme():
+    with pytest.raises(ValidationError, match="must be a redis:// or rediss:// URL"):
+        Settings(
+            SECRET_KEY="a" * 40,
+            RATE_LIMITER_REDIS_URL="http://localhost:6379/0",
+            _env_file=None,
+        )
+
+
+def test_rate_limiter_configuration_is_loaded():
+    settings = Settings(
+        SECRET_KEY="a" * 40,
+        RATE_LIMITER_REDIS_URL="rediss://cache.example.com:6380/2",
+        RATE_LIMITER_KEY_PREFIX="  api-test  ",
+        _env_file=None,
+    )
+
+    assert settings.RATE_LIMITER_REDIS_URL == "rediss://cache.example.com:6380/2"
+    assert settings.RATE_LIMITER_KEY_PREFIX == "api-test"
+    assert settings.RATE_LIMITER_MAX_KEYS == 10000
+
+
+def test_rate_limiter_key_prefix_cannot_be_empty_or_contain_spaces():
+    with pytest.raises(ValidationError, match="must be non-empty without spaces"):
+        Settings(
+            SECRET_KEY="a" * 40,
+            RATE_LIMITER_KEY_PREFIX="  ",
+            _env_file=None,
+        )
+
+
 @pytest.mark.parametrize(
     "database_url",
     [
