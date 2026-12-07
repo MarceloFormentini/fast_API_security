@@ -16,5 +16,5 @@ python-multipart==0.0.32; python_version < "3.11"
 python-multipart==0.0.34; python_version >= "3.11"
 redis==5.2.1
 SQLAlchemy==2.0.41
-psycopg[binary]==3.2.9
+psycopg[binary]==3.3.9
 uvicorn==0.34.3
