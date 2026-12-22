@@ -20,6 +20,7 @@ def test_secret_shorter_than_32_bytes_is_rejected(secret):
 def test_valid_settings_parse_environment_and_secret():
     settings = Settings(
         SECRET_KEY="a" * 40,
+        PASSWORD_PEPPER="p" * 40,
         ENVIRONMENT="production",
         ALLOW_PUBLIC_REGISTRATION="true",
         ACCESS_TOKEN_EXPIRE_MINUTES="15",
@@ -40,6 +41,24 @@ def test_mfa_encryption_key_must_be_at_least_32_bytes():
         Settings(
             SECRET_KEY="s" * 40,
             MFA_ENCRYPTION_KEY="too-short",
+            _env_file=None,
+        )
+
+
+def test_password_pepper_must_be_at_least_32_bytes():
+    with pytest.raises(ValidationError, match="PASSWORD_PEPPER"):
+        Settings(
+            SECRET_KEY="s" * 40,
+            PASSWORD_PEPPER="too-short",
+            _env_file=None,
+        )
+
+
+def test_production_requires_password_pepper():
+    with pytest.raises(ValidationError, match="PASSWORD_PEPPER"):
+        Settings(
+            SECRET_KEY="s" * 40,
+            ENVIRONMENT="production",
             _env_file=None,
         )
 

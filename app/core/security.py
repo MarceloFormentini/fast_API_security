@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
+import hmac
 import secrets
 
 from argon2 import PasswordHasher, Type
@@ -18,15 +19,38 @@ _PASSWORD_HASHER = PasswordHasher(
     type=Type.ID,
 )
 _DUMMY_PASSWORD_HASH = _PASSWORD_HASHER.hash("not-a-real-user-password")
+_PEPPERED_ARGON2_PREFIX = "$pepper$"
+
+
+def _password_with_pepper(password: str) -> str:
+    pepper = settings.PASSWORD_PEPPER
+    if pepper is None:
+        raise RuntimeError("PASSWORD_PEPPER is not configured")
+    return hmac.new(
+        pepper.get_secret_value().encode("utf-8"),
+        password.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def hash_password(password: str) -> str:
-    return _PASSWORD_HASHER.hash(password)
+    if len(password) > 128:
+        raise ValueError("Password exceeds 128 characters")
+    peppered_password = _password_with_pepper(password)
+    return _PEPPERED_ARGON2_PREFIX + _PASSWORD_HASHER.hash(peppered_password)
 
 
 def verify_password(password: str, password_hash: str) -> bool:
     if len(password) > 128:
         return False
+
+    if password_hash.startswith(_PEPPERED_ARGON2_PREFIX):
+        argon2_hash = password_hash[len(_PEPPERED_ARGON2_PREFIX):]
+        try:
+            peppered_password = _password_with_pepper(password)
+        except RuntimeError:
+            return False
+        return _verify_argon2_hash(peppered_password, argon2_hash)
 
     if password_hash.startswith(("$2a$", "$2b$", "$2y$")):
         try:
@@ -52,8 +76,11 @@ def _verify_argon2_hash(password: str, password_hash: str) -> bool:
 def password_needs_rehash(password_hash: str) -> bool:
     if password_hash.startswith(("$2a$", "$2b$", "$2y$")):
         return True
+    if not password_hash.startswith(_PEPPERED_ARGON2_PREFIX):
+        return True
+    argon2_hash = password_hash[len(_PEPPERED_ARGON2_PREFIX):]
     try:
-        return _PASSWORD_HASHER.check_needs_rehash(password_hash)
+        return _PASSWORD_HASHER.check_needs_rehash(argon2_hash)
     except (InvalidHashError, VerificationError, TypeError):
         return True
 

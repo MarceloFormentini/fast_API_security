@@ -43,6 +43,7 @@ jobs:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
     env:
       SECRET_KEY: "github-actions-test-secret-key-at-least-32-bytes"
+      PASSWORD_PEPPER: "github-actions-test-password-pepper-at-least-32-bytes"
       ACCESS_TOKEN_EXPIRE_MINUTES: "30"
       SQLALCHEMY_DATABASE_URL: "postgresql+psycopg://fast_api_security_test:fast_api_security_test@localhost:5432/fast_api_security_test"
       ENVIRONMENT: "test"

@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     )
 
     SECRET_KEY: SecretStr | None = None
+    PASSWORD_PEPPER: SecretStr | None = None
     JWT_KEYS: dict[str, SecretStr] = Field(default_factory=dict)
     JWT_ACTIVE_KEY_ID: str = "primary"
     JWT_ACCEPT_LEGACY_TOKENS: bool = True
@@ -101,6 +102,13 @@ class Settings(BaseSettings):
             raise ValueError("SECRET_KEY must contain at least 32 bytes")
         return value
 
+    @field_validator("PASSWORD_PEPPER")
+    @classmethod
+    def validate_password_pepper(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value().encode("utf-8")) < 32:
+            raise ValueError("PASSWORD_PEPPER must contain at least 32 bytes")
+        return value
+
     @field_validator("MFA_ENCRYPTION_KEY")
     @classmethod
     def validate_mfa_encryption_key(
@@ -138,6 +146,8 @@ class Settings(BaseSettings):
                 raise ValueError("JWT_ACTIVE_KEY_ID must exist in JWT_KEYS")
         elif self.SECRET_KEY is None:
             raise ValueError("Configure JWT_KEYS or SECRET_KEY")
+        if self.is_production and self.PASSWORD_PEPPER is None:
+            raise ValueError("PASSWORD_PEPPER must be configured in production")
         if (self.SMTP_USERNAME is None) != (self.SMTP_PASSWORD is None):
             raise ValueError("SMTP_USERNAME and SMTP_PASSWORD must be configured together")
         if self.SMTP_USE_SSL and self.SMTP_STARTTLS:

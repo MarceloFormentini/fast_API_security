@@ -50,6 +50,16 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 Cole o resultado no campo `SECRET_KEY`. A aplicação recusa chaves com menos de 32 bytes. Não versione `.env` nem compartilhe chaves.
 
+Gere também um pepper independente para senhas. Ele deve ser guardado fora do
+banco de dados e distribuído separadamente dos hashes:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Cole o resultado no campo `PASSWORD_PEPPER`. A aplicação exige pelo menos 32
+bytes e impede a inicialização em produção sem ele.
+
 Para configurar um chaveiro e permitir rotação sem invalidar imediatamente tokens emitidos pela chave anterior, use `JWT_KEYS` como um objeto JSON de `kid` para segredo. Cada segredo deve ter pelo menos 32 bytes:
 
 ```text
@@ -66,6 +76,7 @@ Configurações disponíveis:
 | Variável | Padrão | Finalidade |
 |---|---|---|
 | `SECRET_KEY` | Obrigatória se `JWT_KEYS` não estiver configurado | Chave HS256 legada/compatível; usada também para tokens antigos sem `kid` |
+| `PASSWORD_PEPPER` | Obrigatório em produção | Segredo independente usado pelo HMAC-SHA-256 antes do Argon2id; não deve ser armazenado no banco |
 | `JWT_KEYS` | Vazio | Mapa JSON de `kid` para chaves HS256, usado para assinatura e validação durante rotação |
 | `JWT_ACTIVE_KEY_ID` | `primary` | `kid` da chave usada para assinar novos tokens |
 | `MFA_ENCRYPTION_KEY` | `SECRET_KEY` ou chave JWT ativa | Chave estável para criptografar segredos TOTP; configure uma chave própria para não vincular MFA à rotação JWT |

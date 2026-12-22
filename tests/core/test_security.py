@@ -16,9 +16,30 @@ def test_password_hash_is_not_plaintext_and_verifies():
     password_hash = hash_password(password)
 
     assert password_hash != password
-    assert password_hash.startswith("$argon2id$")
+    assert password_hash.startswith("$pepper$$argon2id$")
     assert verify_password(password, password_hash)
     assert not verify_password("incorrect password", password_hash)
+
+
+def test_password_hashes_use_unique_salts(monkeypatch):
+    pepper = "p" * 40
+    monkeypatch.setattr(settings, "PASSWORD_PEPPER", SecretStr(pepper))
+
+    first_hash = hash_password("same-password")
+    second_hash = hash_password("same-password")
+
+    assert first_hash != second_hash
+    assert verify_password("same-password", first_hash)
+    assert verify_password("same-password", second_hash)
+
+
+def test_password_hash_verification_is_bound_to_pepper(monkeypatch):
+    monkeypatch.setattr(settings, "PASSWORD_PEPPER", SecretStr("p" * 40))
+    password_hash = hash_password("peppered-password")
+
+    monkeypatch.setattr(settings, "PASSWORD_PEPPER", SecretStr("q" * 40))
+
+    assert not verify_password("peppered-password", password_hash)
 
 
 def test_argon2id_accepts_passwords_longer_than_bcrypt_limit():
