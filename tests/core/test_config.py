@@ -54,7 +54,8 @@ def test_password_pepper_must_be_at_least_32_bytes():
         )
 
 
-def test_production_requires_password_pepper():
+def test_production_requires_password_pepper(monkeypatch):
+    monkeypatch.delenv("PASSWORD_PEPPER", raising=False)
     with pytest.raises(ValidationError, match="PASSWORD_PEPPER"):
         Settings(
             SECRET_KEY="s" * 40,
