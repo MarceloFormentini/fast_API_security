@@ -121,7 +121,7 @@ def test_authentication_upgrades_legacy_bcrypt_hash(db_session_factory):
 
         assert token.access_token
         upgraded_user = db.get(User, user_id)
-        assert upgraded_user.hashed_password.startswith("$argon2id$")
+        assert upgraded_user.hashed_password.startswith("$pepper$$argon2id$")
         assert upgraded_user.hashed_password != legacy_hash
 
 
